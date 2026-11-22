@@ -1,7 +1,9 @@
 { config, lib, pkgs, ... }:
 
 let
-  lyrion-domains = [ "music.lan" "local.music" ];
+  # mus.local is short so its QR code (HTTP://MUS.LOCAL) is 21x21 at ECC Q.
+  mdns-alias = "mus.local";
+  lyrion-domains = [ "music.lan" mdns-alias ];
   music-dir = "/data/media/music";
   inherit (config.site) ports;
   # GCC 16 vectorises Image::Scale's cos() into libmvec calls, but the module
@@ -91,6 +93,49 @@ in {
         "~@privileged"
       ];
       CapabilityBoundingSet = [ " " "CAP_NET_BROADCAST" ];
+    };
+  };
+
+  # resolved can only publish the host's own name, so Avahi takes over mDNS
+  # here; the global off overrides any link's MulticastDNS, and two
+  # responders would contest the host name.
+  services.resolved.settings.Resolve.MulticastDNS = false;
+  services.avahi = {
+    enable = true;
+    nssmdns4 = true;
+    settings.publish = {
+      disable-publishing = false;
+      publish-addresses = true;
+      # Otherwise Avahi refuses avahi-publish's records ("Not permitted").
+      disable-user-service-publishing = false;
+    };
+  };
+  site.ports.mdns.unit = "avahi-daemon";
+
+  # The address is read at start, so a DHCP change needs a restart to follow.
+  systemd.services.lyrion-mdns-alias = {
+    description = "Publish ${mdns-alias} over mDNS";
+    after = [ "avahi-daemon.service" "network-online.target" ];
+    wants = [ "network-online.target" ];
+    bindsTo = [ "avahi-daemon.service" ];
+    wantedBy = [ "multi-user.target" ];
+    script = ''
+      address=$(${pkgs.iproute2}/bin/ip -4 -o route get 1.1.1.1 | ${pkgs.gnused}/bin/sed -n 's/.* src \([^ ]*\).*/\1/p')
+      if [ -z "$address" ]; then
+        echo "no IPv4 source address for the default route; cannot publish ${mdns-alias}" >&2
+        exit 1
+      fi
+      exec ${pkgs.avahi}/bin/avahi-publish --address --no-reverse ${mdns-alias} "$address"
+    '';
+    serviceConfig = {
+      DynamicUser = true;
+      # avahi-publish exits 0 even when the daemon refuses its records.
+      Restart = "always";
+      RestartSec = 10;
+      ProtectSystem = "strict";
+      ProtectHome = true;
+      PrivateTmp = true;
+      NoNewPrivileges = true;
     };
   };
 
