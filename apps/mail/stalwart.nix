@@ -8,7 +8,7 @@ let
   inherit (config.site) databases domain ports;
   inherit (config.site.mail) blob-store oidc relay;
   this-host = config.site.server.host;
-  package = pkgs.callPackage ./packages/stalwart.nix { };
+  package = pkgs.stalwart_1;
   cli = pkgs.stalwart-cli;
   user = "stalwart";
   hostname = app.domain;
@@ -82,7 +82,7 @@ let
     submission-port = app.ports.submission-mesh.port;
     inherit app-senders;
     inherit (config.site.mail) contact;
-    web-ui = { bundle = "file://${package.webui}"; client-id = oidc.web-ui-client; };
+    web-ui = { bundle = "file://${package.webui}/webui.zip"; client-id = oidc.web-ui-client; };
     relay = if relay == null then null else {
       inherit (relay) host port username;
       secret-file = credential app.secrets.stalwart-relay;
