@@ -9,10 +9,27 @@ let
   perlPackages = pkgs.perlPackages.overrideScope (_: super: {
     ImageScale = super.ImageScale.overrideAttrs { NIX_LDFLAGS = "-lm"; };
   });
+  # Upstream PR pending; drop the patch (or the plugin) once it is released.
+  deezer-plugin = pkgs.applyPatches {
+    name = "lms-deezer-3.3.0";
+    src = pkgs.fetchFromGitHub {
+      owner = "philippe44";
+      repo = "lms-deezer";
+      rev = "3.3.0";
+      hash = "sha256-TXX15KMucUibrcN7p3KPT09ZZvhuE3UBUBxdjMvdeVQ=";
+    };
+    patches = [ ./deezer-global-search.patch ];
+  };
   patched-slimserver = (pkgs.slimserver.override { inherit perlPackages; }).overrideAttrs (old: {
     postPatch = (old.postPatch or "") + ''
       # Temporary workaround for SQLite/FTS corruption.
       rm -rf Slim/Plugin/FullTextSearch
+      # Manifests are only scanned under Slim/Plugin, but the module is
+      # Plugins::Deezer::*, which resolves through $Bin on @INC.
+      cp -r ${deezer-plugin} Slim/Plugin/Deezer
+      chmod -R u+w Slim/Plugin/Deezer
+      mkdir -p Plugins
+      ln -s ../Slim/Plugin/Deezer Plugins/Deezer
     '';
   });
 in {

@@ -1,0 +1,125 @@
+From c11818d76a9f30e9a83d0166f0678fad376af20d Mon Sep 17 00:00:00 2001
+From: TEC <git@tecosaur.net>
+Date: Sat, 14 Nov 2026 16:32:23 +0800
+Subject: [PATCH] Offer Deezer in the server's global search
+
+Register a GlobalSearch provider, so a search from any LMS search box
+lists Deezer under "Search on..." alongside the library results, as
+the YouTube plugin does. Its items run the existing playlist, artist,
+album, track, radio and podcast searches with the query already given.
+
+The provider was present but commented out, and called a missing
+_searchItems helper; this adds that helper, which also builds the
+plugin's own Search menu, so both list the same search types. With no
+Deezer account configured, the provider offers nothing.
+---
+ Plugin.pm | 73 +++++++++++++++++++++++--------------------------------
+ 1 file changed, 31 insertions(+), 42 deletions(-)
+
+diff --git a/Plugin.pm b/Plugin.pm
+index ddba2ac..508d355 100644
+--- a/Plugin.pm
++++ b/Plugin.pm
+@@ -119,18 +119,18 @@ sub initPlugin {
+ 		func  => \&Plugins::Deezer::InfoMenu::albumInfoMenu,
+ 	) );
+ 
+-=comment
+ 	Slim::Menu::GlobalSearch->registerInfoProvider( deezer => (
+-		func => sub {
++		after => 'middle',
++		name  => 'PLUGIN_DEEZER_NAME',
++		func  => sub {
+ 			my ( $client, $tags ) = @_;
+-
++			return unless Plugins::Deezer::API->getSomeUserId();
+ 			return {
+-				name  => cstring($client, Plugins::Spotty::Deezer::getDisplayName()),
+-				items => [ map { delete $_->{image}; $_ } @{_searchItems($client, $tags->{search})} ],
++				name  => cstring($client, 'PLUGIN_DEEZER_NAME'),
++				items => _searchItems($client, $tags->{search}),
+ 			};
+ 		},
+ 	) );
+-=cut
+ }
+ 
+ sub postinitPlugin {
+@@ -387,42 +387,7 @@ sub handleFeed {
+ 		name  => cstring($client, 'SEARCH'),
+ 		image => 'html/images/search.png',
+ 		type => 'outline',
+-		items => [ {
+-			name => cstring($client, 'PLAYLISTS'),
+-			type  => 'search',
+-			url   => \&search,
+-			# image => 'html/images/playlists.png',
+-			passthrough => [{ type => 'playlist' }],
+-		},{
+-			name => cstring($client, 'ARTISTS'),
+-			type  => 'search',
+-			url   => \&search,
+-			# image => 'html/images/artists.png',
+-			passthrough => [{ type => 'artist' }],
+-		},{
+-			name => cstring($client, 'ALBUMS'),
+-			type  => 'search',
+-			url   => \&search,
+-			# image => 'html/images/albums.png',
+-			passthrough => [{ type => 'album' }],
+-		},{
+-			name => cstring($client, 'SONGS'),
+-			type  => 'search',
+-			url   => \&search,
+-			# image => 'html/images/playall.png',
+-			passthrough => [{ type => 'track' }],
+-		},{
+-			name => cstring($client, 'PLUGIN_DEEZER_SMART_RADIO'),
+-			type  => 'search',
+-			url   => \&search,
+-			# image => 'plugins/Deezer/html/smart_radio.png',
+-			passthrough => [{ type => 'radio' }],
+-		},{
+-			name => cstring($client, 'PLUGIN_PODCAST'),
+-			type  => 'search',
+-			url   => \&search,
+-			passthrough => [{ type => 'podcast' }],
+-		} ],
++		items => _searchItems($client),
+ 	}, {
+ 		name => cstring($client, 'PLUGIN_DEEZER_HISTORY'),
+ 		image => 'plugins/Deezer/html/history.png',
+@@ -679,6 +644,30 @@ sub search {
+ 
+ }
+ 
++# With a query, the items run that search directly (global search);
++# without one, each prompts for its own.
++sub _searchItems {
++	my ($client, $query) = @_;
++
++	return [ map {
++		my ($label, $type) = @$_;
++		+{
++			name => cstring($client, $label),
++			$query
++				? ( type => 'link', passthrough => [{ type => $type, query => $query }] )
++				: ( type => 'search', passthrough => [{ type => $type }] ),
++			url  => \&search,
++		};
++	} (
++		[ PLAYLISTS => 'playlist' ],
++		[ ARTISTS => 'artist' ],
++		[ ALBUMS => 'album' ],
++		[ SONGS => 'track' ],
++		[ PLUGIN_DEEZER_SMART_RADIO => 'radio' ],
++		[ PLUGIN_PODCAST => 'podcast' ],
++	) ];
++}
++
+ sub renderItem {
+ 	my ($client, $item, $args) = @_;
+ 
+-- 
+2.56.0
+
