@@ -143,7 +143,7 @@ stdenv.mkDerivation (finalAttrs: {
     owner = "storyteller-platform";
     repo = "storyteller";
     rev = "web-v${finalAttrs.version}";
-    hash = "sha256-J8EBDTQOpzUSyQVsVnbiDyUbKB71CDNkZlNC3ZFsOT8=";
+    hash = "sha256-gGpdVq6pCd+fuBcB3nAJ8+NHi75OjdwPIs6SUyGGFpw=";
   };
 
   nativeBuildInputs = [
