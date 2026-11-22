@@ -140,10 +140,9 @@ in {
     site.dns.records =
       map (name: record name "MX" "10 ${mail-host}") mx-names
       ++ [
-        (record "@" "TXT" "v=spf1 ${if relay == null then "mx" else relay.spf} ?all")
-        (record "_dmarc" "TXT" "v=DMARC1; p=none")
+        (record "@" "TXT" "v=spf1 ${if relay == null then "mx" else relay.spf} ~all")
+        (record "_dmarc" "TXT" "v=DMARC1; p=reject")
         (record "_mta-sts" "TXT" "v=STSv1; id=${mta-sts-id}")
-        (record "_smtp._tls" "TXT" "v=TLSRPTv1; rua=mailto:postmaster@${domain}")
       ]
       ++ stalwart-dkim
       ++ client-srv
