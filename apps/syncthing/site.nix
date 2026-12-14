@@ -13,5 +13,9 @@
     proxy = false;
     clients = [ "syncthing-init" ];
   };
-  config.site.apps.lldap.ports.ldap.clients.syncthing = config.site.apps.syncthing.hosts;
+  config.site.apps.lldap = with config.site.apps.syncthing; {
+    ports.ldap.clients.syncthing = hosts;
+    # its LDAP search filter checks them
+    standalone-groups = lib.mkIf enabled (site-lib.groups-of config.site.apps.syncthing);
+  };
 }
