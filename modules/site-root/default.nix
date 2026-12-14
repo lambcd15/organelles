@@ -1,10 +1,9 @@
-{ config, lib, pkgs, ... }:
+{ config, lib, pkgs, site-lib, ... }:
 
 let
   # the template test of whether the visitor's groups may use an app
-  access-of = app: let
-    groups = [ app.groups.primary ] ++ lib.optional (app.groups.admin != null) app.groups.admin ++ app.groups.extra;
-  in "(or (not $groups) (any ${lib.concatMapStringsSep " " (group: ''(contains "${group}" $groups)'') groups}))";
+  access-of = app:
+    "(or (not $groups) (any ${lib.concatMapStringsSep " " (group: ''(contains "${group}" $groups)'') (site-lib.groups-of app)}))";
   mkAppExport = name: app: let
     prefix = lib.toUpper (lib.replaceStrings [ "-" ] [ "_" ] name);
   in

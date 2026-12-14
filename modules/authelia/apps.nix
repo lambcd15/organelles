@@ -1,4 +1,4 @@
-{ config, lib, ... }:
+{ config, lib, site-lib, ... }:
 
 # Authelia's OIDC policies and clients, and its forward-auth rules, from each enabled app's auth
 
@@ -38,7 +38,7 @@ let
   } // client.settings;
   access = app: let inherit (app.auth.access) policy subject; in [
     { inherit (app) domain; inherit policy;
-      subject = if subject != null then subject else [ "group:${app.groups.primary}" "group:${app.groups.admin}" ]; }
+      subject = if subject != null then subject else map (group: "group:${group}") (site-lib.groups-of app); }
     { inherit (app) domain; policy = "deny"; }
   ];
 in {

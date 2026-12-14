@@ -1,4 +1,4 @@
-{ config, lib, pkgs, ... }:
+{ config, lib, pkgs, site-lib, ... }:
 
 let
   app = config.site.apps.syncthing;
@@ -24,7 +24,7 @@ in {
         bindDN = "uid=%s,ou=people,${config.services.lldap.settings.ldap_base_dn}";
         transport = "nontls";
         searchBaseDN = "ou=people,${config.services.lldap.settings.ldap_base_dn}";
-        searchFilter = "(|(memberof=cn=${app.groups.primary},ou=groups,${config.services.lldap.settings.ldap_base_dn})(memberof=cn=${app.groups.admin},ou=groups,${config.services.lldap.settings.ldap_base_dn}))";
+        searchFilter = "(|${lib.concatMapStrings (group: "(memberof=cn=${group},ou=groups,${config.services.lldap.settings.ldap_base_dn})") (site-lib.groups-of app)})";
       };
       devices = {
         "tranquillity" = { id = "VXWXMXK-MWENVPV-PV75JQH-45OP44F-QMPH645-JVWGJB2-C2GKHSV-QARV5A2"; };

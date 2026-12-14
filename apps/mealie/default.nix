@@ -46,7 +46,6 @@ in {
       OIDC_CLIENT_ID = "mealie";
       OIDC_CONFIGURATION_URL = "${config.site.apps.authelia.url}/.well-known/openid-configuration";
       OIDC_SIGNUP_ENABLED = "true";
-      OIDC_USER_GROUP = app.groups.primary;
       OIDC_ADMIN_GROUP = app.groups.admin;
       DEFAULT_GROUP = "Family";
       DEFAULT_HOUSEHOLD = "Unsorted";

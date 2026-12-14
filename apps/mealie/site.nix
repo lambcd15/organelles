@@ -12,9 +12,9 @@
       "/favicon.ico" = "mealie/favicon.ico";
       "/icons/*" = "mealie/";
     };
+    auth.policy.admins = "one_factor";
     auth.clients.mealie = {
       redirects = [ "login" "http://localhost:${toString config.site.apps.mealie.port}/login" ];
-      settings.authorization_policy = "one_factor";
       # in mealie-credentials-env, with its SMTP password
       secret = null;
     };

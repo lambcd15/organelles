@@ -5,6 +5,8 @@
 
 rec {
   id-of = name: lib.toLower (lib.replaceStrings [ " " ] [ "-" ] name);
+  groups-of = app: [ app.groups.primary ] ++ app.groups.extra
+    ++ lib.optional (app.groups.admin != null) app.groups.admin;
   # Each site.nix in a folder under the roots: every app's and module's metadata
   site-modules = roots: lib.concatMap (root: lib.concatMap (name:
       lib.optional (builtins.pathExists (root + "/${name}/site.nix")) (root + "/${name}/site.nix"))
