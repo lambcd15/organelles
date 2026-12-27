@@ -9,6 +9,7 @@
     followsPrimary = true;
     subdomain = "users";
     port = 17170;
+    clients = [ "lldap-groups" ];
     ports.ldap = { port = 3890; exposure = "mesh"; };
     extraOptions = {
       standalone-groups = lib.mkOption {

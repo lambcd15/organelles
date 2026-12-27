@@ -168,11 +168,11 @@ in {
     };
     confine.mode = lib.mkOption {
       type = lib.types.enum [ "off" "log" "enforce" ];
-      default = "log";
+      default = "enforce";
       description = ''
         What happens to a connection to a listener from a unit or host not among
         its clients: nothing, a counted and rate-limited log line, or a reset.
-        Set per host, so enforcement can roll out one host at a time.
+        Set a host to log while finding which clients it has yet to declare.
       '';
     };
   };

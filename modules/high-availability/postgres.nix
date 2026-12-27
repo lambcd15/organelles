@@ -52,7 +52,8 @@ in {
       if [ -r ${config.site.secrets.patroni-restapi.decrypted} ]; then
         export PATRONI_RESTAPI_USERNAME=patroni PATRONI_RESTAPI_PASSWORD="$(< ${config.site.secrets.patroni-restapi.decrypted})"
       fi
-      exec ${pkgs.patroni}/bin/patronictl "$@"
+      # confinement admits only Patroni's own slice to etcd and its API
+      exec systemd-run --quiet --scope --slice=confine-patroni.slice ${pkgs.patroni}/bin/patronictl "$@"
     '')) ];
 
     # the local cluster's module declares these where it runs
