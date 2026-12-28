@@ -53,6 +53,7 @@ let
       export WELCOME=`sed 's/^/            /g' welcome-private.html`
       apply_template index-private.html
       rm index.html welcome-public.html welcome-private.html
+      touch guides.html
       ${lib.concatMapStrings (app: ''
         URL=${lib.escapeShellArg app.domain} SUBDOMAIN=${lib.escapeShellArg app.subdomain} \
           ACCESS=${lib.escapeShellArg (access-of app)} envsubst '$URL $SUBDOMAIN $ACCESS' < ${app.guide} >> guides.html
