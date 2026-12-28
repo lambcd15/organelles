@@ -133,8 +133,7 @@
 
       deploy.nodes = (builtins.mapAttrs
         (name: _: {
-          hostname = with self.nixosConfigurations.${name}.config.site;
-            "${name}.${dns.host-domain}.${domain}";
+          hostname = self.nixosConfigurations.${name}.config.site.server.deploy-address;
           fastConnection = false;
           profiles.system = {
             sshUser = "admin";

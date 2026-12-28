@@ -230,6 +230,16 @@ in {
         default = "";
         description = "IPv6 address for the server";
       };
+      deploy-address = lib.mkOption {
+        type = lib.types.str;
+        default = with config.site; "${server.host}.${dns.host-domain}.${domain}";
+        defaultText = lib.literalMD "the host's own DNS name";
+        example = "100.101.102.103";
+        description = ''
+          The name or address deploy-rs reaches this host at: its address, where
+          it has no DNS record yet or is only on a tailnet.
+        '';
+      };
     };
   };
 
