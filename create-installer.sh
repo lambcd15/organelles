@@ -22,7 +22,7 @@ exit 0
 
 {
   description = "Custom NixOS install media";
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.05";
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
   outputs = { self, nixpkgs }: {
     nixosConfigurations = {
       systemInstallerIso = nixpkgs.lib.nixosSystem {

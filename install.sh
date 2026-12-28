@@ -1,5 +1,5 @@
 #!/usr/bin/env nix-shell
-#!nix-shell -i bash -p bash bcachefs-tools btrfs-progs curl clevis git gptfdisk gum util-linux
+#!nix-shell -i bash -p bash bcachefs-tools btrfs-progs curl clevis git gptfdisk gum nixVersions.latest tailscale util-linux
 
 set -euo pipefail
 
@@ -44,8 +44,13 @@ export GUM_INPUT_CURSOR_FOREGROUND="72"
 export GUM_INPUT_HEADER_FOREGROUND="72"
 export GUM_SPIN_SPINNER_FOREGROUND="72"
 export GUM_SPIN_SPINNER="line"
+export GUM_SPIN_SHOW_ERROR="true"
 export BORDER_FOREGROUND="72"
 export PADDING="0 1"
+
+# A question about the flake's own settings would be hidden behind a spinner
+export NIX_CONFIG="extra-experimental-features = nix-command flakes
+accept-flake-config = true"
 
 MNT="/mnt"
 export MNT
@@ -62,7 +67,12 @@ function unassigned_devices() {
 }
 
 function pick_unassigned_device() {
-    local devtable=$(unassigned_devices)
+    local devtable
+    devtable="$(unassigned_devices)"
+    if [ -z "$devtable" ]; then
+        gum log --level=error "No unused SATA or NVMe drive for the $1"
+        exit 1
+    fi
     echo "$devtable" | gum filter --header=" Select $1" --height="$((4 + $(echo "$devtable" | wc -l)))" "${@:2}" | cut -d' ' -f1
 }
 
@@ -84,26 +94,65 @@ function generate_ssh_key() {
     ssh-keygen -q -t ed25519 -N '' -C "root@${sysname}" -f "${MNT}/etc/ssh/ssh_host_ed25519_key"
     chmod 600 "${MNT}/etc/ssh/ssh_host_ed25519_key"
     gum join "$(gum style --foreground=72 "Public key:")" "$(cat "${MNT}/etc/ssh/ssh_host_ed25519_key.pub")"
-    gum confirm --affirmative="Pull" --negative="Skip" "Pull git repository to fetch updated secrets?" &&
-        gum spin --title="Pulling..." --show-stdout -- git -C "$scriptdir" pull --rebase || true
 }
 
-function nix_disable_nonessential_modules() {
-    local modules nonessential_modules
-    mapfile -t modules < <({
-        find "$scriptdir/modules" -mindepth 1 -maxdepth 1 -type f -name '*.nix' -printf '%f\n' | sed 's/\.nix$//'
-        find "$scriptdir/modules" -mindepth 1 -maxdepth 1 -type d -printf '%f\n'
-      } | sort -u)
-    nonessential_modules=()
-    for mod in "${modules[@]}"; do
-        if [[ "$mod" != system ]] && [[ ! "$mod" == hardware-* ]]; then
-            nonessential_modules+=("$mod")
-        fi
-    done
-    cp "$scriptdir/flake.nix" "$scriptdir/flake.nix.bak"
-    for mod in "${nonessential_modules[@]}"; do
-        sed -ri "s|^(\s*)${mod}(\s*)$|\1# ${mod}\2|" "$scriptdir/flake.nix"
-    done
+# Leaves the installed system signed in, so that it can be reached wherever it is.
+function interactive_join_tailnet() {
+    local login_server tag socket=/run/install-tailscaled.sock state="${MNT}/var/lib/tailscale" daemon
+    gum style --border="thick" "Tailscale"
+    gum confirm --affirmative="Join" --negative="Skip" "Join a tailnet?" || return 0
+    login_server="$(gum input --header=" Login server" --placeholder="leave blank for Tailscale's own")"
+    tag="$(gum input --header=" Tag, needed to serve apps at tailnet names" --placeholder="tag:server (leave blank for none)")"
+    mkdir -p -m 0700 "$state"
+    tailscaled --statedir="$state" --socket="$socket" --tun=userspace-networking &>/tmp/tailscaled.log &
+    daemon=$!
+    tailscale --socket="$socket" up --hostname="$sysname" --accept-dns=false ${login_server:+--login-server="$login_server"} ${tag:+--advertise-tags="$tag"}
+    gum join "$(gum style --foreground=72 "Address:")" "$(tailscale --socket="$socket" ip -4)"
+    kill "$daemon"
+    wait "$daemon" || true
+}
+
+# Writes a flake of one minimal system: the machine's hardware, the base system and Tailscale,
+# enough to boot, be reached and be deployed to. Without site.hosts nothing is any host's, so
+# it holds no secrets.
+function write_minimal_flake() {
+    local hardware
+    hardware="$(sed -n "/^ *$sysname = {/,/^        };/p" "$scriptdir/flake.nix" | grep -om1 'hardware-[a-z0-9-]*')" ||
+        { gum log --level=error "No hardware- module among ${sysname}'s in flake.nix"; exit 1; }
+    minimal_flake="$(mktemp -d)"
+    {
+        echo "{ inputs.conf.url = \"git+file://$scriptdir\";"
+        echo "  outputs = { conf, ... }: let name = \"$sysname\"; hardware = \"$hardware\";"
+        cat <<'EOF'
+    inherit (conf.inputs) nixpkgs agenix flake-utils-plus;
+    full = conf.nixosConfigurations.${name};
+    site-lib = import "${conf}/site/lib.nix" { inherit (nixpkgs) lib; };
+  in {
+    nixosConfigurations.${name} = nixpkgs.lib.nixosSystem {
+      system = "x86_64-linux";
+      specialArgs = { inputs = conf.inputs // { self = conf; }; inherit site-lib; };
+      modules = site-lib.site-modules [ "${conf}/apps" "${conf}/modules" ] ++ [
+        agenix.nixosModules.default
+        flake-utils-plus.nixosModules.autoGenFromInputs
+        "${conf}/site"
+        "${conf}/modules/system"
+        "${conf}/modules/tailscale"
+        "${conf}/modules/${hardware}.nix"
+        {
+          networking.hostName = name;
+          site = {
+            inherit (full.config.site) domain server;
+            ports = { ssh.hosts = [ name ]; tailscale.hosts = [ name ]; };
+            confine.mode = "off";
+            meilisearch.host = name;
+          };
+        }
+      ];
+    };
+  };
+}
+EOF
+    } > "$minimal_flake/flake.nix"
 }
 
 # 
@@ -232,7 +281,12 @@ function interactive_format_boot_bcachefs() {
        gum confirm --affirmative="Continue" --negative="Abort" "Overwrite $(drive_partition_count "$bootdrive") existing partition(s) on $bootdrive?" || exit 1
     fi
 
-    local rootsize="$(gum input --prompt=" $(lsblk -nd -o SIZE "$bootdrive") availible> " --header=" Root partition size (rest is used for swap)" --placeholder="<n>G")"
+    # Without a unit, sgdisk would take it as sectors
+    local rootsize=""
+    until [[ "$rootsize" =~ ^[0-9]+G$ ]]; do
+        rootsize="$(gum input --prompt=" $(lsblk -nd -o SIZE "$bootdrive") available> " --header=" Root partition size in GiB (rest is used for swap)" --placeholder="<n>")"
+        rootsize="${rootsize%[Gg]}G"
+    done
 
     gum spin --title="Formatting boot drive" -- bash -c "set -e; format_boot_bcachefs $bootdrive $rootsize ${bcachefs_root_opts[@]}"
 
@@ -273,7 +327,7 @@ function format_bcachefs_drive_args() {
         fi
         bcachefs_drive_args+=("$dev")
     done
-    if [ -n "$data_drives_hot" ]; then
+    if [ "${#data_drives_hot[@]}" -gt 0 ]; then
         bcachefs_drive_args+=(
             --foreground_target=data.hot
             --promote_target=data.hot
@@ -282,33 +336,26 @@ function format_bcachefs_drive_args() {
     fi
 }
 
+# Sets data_drives_$1, leaving it empty when no drive is left or none is chosen.
+function pick_data_drives() {
+    local -n drives="data_drives_$1"
+    while
+        drives=() # those of a rejected choice can be chosen again
+        [ -n "$(unassigned_devices)" ] || return 0
+        readarray -t drives < <(pick_unassigned_device "$1 data drives" --no-limit)
+        gum join "$(gum style --foreground=72 "${1^} data drives:")" " ${drives[*]:-none}"
+        ! gum confirm --affirmative="Confirm" --negative="Change" "Use these drives for $1 data?"
+    do :; done
+}
+
 function interactive_set_data_drives() {
     gum style --border="thick" "Data drives"
-
-    readarray -t data_drives_warm <<<"$(pick_unassigned_device "warm data drives" --no-limit)"
-    gum join "$(gum style --foreground=72 "Warm data drives:")" \
-        "$(echo "$(IFS=':' ; echo "${data_drives_warm[*]}")")"
-
-    while ! gum confirm --affirmative="Confirm" --negative="Change" "Use these drives for warm data?"; do
-        data_drives_warm=""
-        readarray -t data_drives_warm <<<"$(pick_unassigned_device "warm data drives" --no-limit)"
-        gum join "$(gum style --foreground=72 "Warm data drives:")" \
-            "$(echo "$(IFS=':' ; echo "${data_drives_warm[*]}")")"
-    done
-
-    data_drives_hot=""
-    if [ -n "$(unassigned_devices)" ]; then
-        readarray -t data_drives_hot <<<"$(pick_unassigned_device "hot data drives" --no-limit)"
-        gum join "$(gum style --foreground=72 "Hot data drives:")" \
-            "$(echo "$(IFS=':' ; echo "${data_drives_hot[*]}")")"
-
-        while ! gum confirm --affirmative="Confirm" --negative="Change" "Use these drives for hot data?"; do
-            data_drives_hot=""
-            readarray -t data_drives_hot <<<"$(pick_unassigned_device "hot data drives" --no-limit)"
-            gum join "$(gum style --foreground=72 "Hot data drives:")" \
-                "$(echo "$(IFS=':' ; echo "${data_drives_hot[*]}")")"
-        done
+    pick_data_drives warm
+    if [ "${#data_drives_warm[@]}" -eq 0 ]; then
+        gum log --level=error "The data filesystem needs at least one unused SATA or NVMe drive for warm data"
+        exit 1
     fi
+    pick_data_drives hot
 }
 
 function interactive_set_encryption() {
@@ -320,8 +367,8 @@ function interactive_set_encryption() {
 
     data_password="$(gum input --header=" Data filesystem encryption key" --placeholder="password" --cursor.mode="hide" --password)"
 
-    while [[ ! "$data_password" = "$(gum input --header=" Confirm password" --placeholder="password" --cursor.mode="hide" --password)" ]]; do
-        data_password="$(gum input --header=" Data filesystem encryption key (mismatch, try again)" --placeholder="password" --cursor.mode="hide" --password)"
+    while [[ -z "$data_password" || "$data_password" != "$(gum input --header=" Confirm password" --placeholder="password" --cursor.mode="hide" --password)" ]]; do
+        data_password="$(gum input --header=" Data filesystem encryption key (empty or mismatched, try again)" --placeholder="password" --cursor.mode="hide" --password)"
     done
 
     tang_server="$(gum input --header=" Tang server (network signing)" --placeholder="address:port (leave blank to skip)")"
@@ -437,37 +484,48 @@ function interactive_restore_host_state() {
 # 
 # Entrypoint
 
-sysname="$(gum choose --header=" System designation" 'golgi (hetzner VM)' 'nucleus (bare-metal NAS)' | cut -d' ' -f1)"
+sysname="$(gum spin --title="Reading the flake" --show-stdout -- nix eval --raw "$scriptdir#nixosConfigurations" \
+    --apply 'systems: builtins.concatStringsSep "\n" (builtins.attrNames systems)' | gum choose --header=" System designation")"
 gum join "$(gum style --foreground=72 "System:")" "$sysname"
+write_minimal_flake
 
-if [ "$sysname" = "golgi" ]; then
-    interactive_format_boot_btrfs
-    generate_ssh_key
-elif [ "$sysname" = "nucleus" ]; then
-    interactive_format_boot_bcachefs
+# What the system mounts says how to lay out its drives.
+layout="$(gum spin --title="Reading ${sysname}'s configuration" --show-stdout -- \
+    nix eval --raw "$minimal_flake#nixosConfigurations.$sysname.config.fileSystems" \
+    --apply 'mounts: mounts."/".fsType + (if mounts ? "/data" then " data" else "")')"
+read -r root_fs has_data <<<"$layout"
+
+case "$root_fs" in
+    btrfs) interactive_format_boot_btrfs ;;
+    bcachefs) interactive_format_boot_bcachefs ;;
+    *)
+        gum log --level=error "Cannot lay out ${sysname}'s drives: its root is ${root_fs}, and only btrfs and bcachefs are supported"
+        exit 1 ;;
+esac
+if [ -n "$has_data" ]; then
     interactive_format_data_bcachefs
     mount_data
     interactive_restore_host_state
-    generate_ssh_key
 fi
+generate_ssh_key
+interactive_join_tailnet
 
-gum style --border=thick "Installing NixOS"
+gum style --border=thick "Installing a minimal NixOS"
 
-gum style "Disabling non-essential modules in flake.nix for a minimal install"
-nix_disable_nonessential_modules
+# Its lock holds it to our flake as first read, before the drives' unlock file was pulled
+gum spin --title="Updating the configuration" -- nix flake update --flake "$minimal_flake"
 
 if ! gum confirm --affirmative="Continue" --negative="Abort" "Proceed with NixOS install?"; then
     gum join --align=center --vertical \
         "$(gum style --foreground=217 "Remaining install steps")" \
         "$(gum style --border=rounded --border-foreground=217 \
-"1. cd ${scriptdir#"$(realpath "$(pwd)/")"}
-2. nixos-install --root ${MNT} --flake .#${sysname}
-3. umount -R ${MNT}
-4. shutdown -h now")"
+"1. nixos-install --root ${MNT} --flake ${minimal_flake}#${sysname} --no-root-passwd
+2. umount -R ${MNT}
+3. shutdown -h now")"
     exit 1
 fi
 
-nix-shell -p nixVersions.latest -p git --run "nixos-install --root ${MNT} --flake .#${sysname}"
+nixos-install --root "$MNT" --flake "$minimal_flake#$sysname" --no-root-passwd
 umount -R "${MNT}"
 
 gum confirm --affirmative="Shutdown" --negative="No" "Installation complete, shutdown now?" &&
