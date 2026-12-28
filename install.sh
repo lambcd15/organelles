@@ -44,6 +44,7 @@ export GUM_INPUT_CURSOR_FOREGROUND="72"
 export GUM_INPUT_HEADER_FOREGROUND="72"
 export GUM_SPIN_SPINNER_FOREGROUND="72"
 export GUM_SPIN_SPINNER="line"
+export GUM_SPIN_SHOW_ERROR="true"
 export BORDER_FOREGROUND="72"
 export PADDING="0 1"
 
@@ -66,7 +67,12 @@ function unassigned_devices() {
 }
 
 function pick_unassigned_device() {
-    local devtable=$(unassigned_devices)
+    local devtable
+    devtable="$(unassigned_devices)"
+    if [ -z "$devtable" ]; then
+        gum log --level=error "No unused SATA or NVMe drive for the $1"
+        exit 1
+    fi
     echo "$devtable" | gum filter --header=" Select $1" --height="$((4 + $(echo "$devtable" | wc -l)))" "${@:2}" | cut -d' ' -f1
 }
 
@@ -275,7 +281,12 @@ function interactive_format_boot_bcachefs() {
        gum confirm --affirmative="Continue" --negative="Abort" "Overwrite $(drive_partition_count "$bootdrive") existing partition(s) on $bootdrive?" || exit 1
     fi
 
-    local rootsize="$(gum input --prompt=" $(lsblk -nd -o SIZE "$bootdrive") availible> " --header=" Root partition size (rest is used for swap)" --placeholder="<n>G")"
+    # Without a unit, sgdisk would take it as sectors
+    local rootsize=""
+    until [[ "$rootsize" =~ ^[0-9]+G$ ]]; do
+        rootsize="$(gum input --prompt=" $(lsblk -nd -o SIZE "$bootdrive") available> " --header=" Root partition size in GiB (rest is used for swap)" --placeholder="<n>")"
+        rootsize="${rootsize%[Gg]}G"
+    done
 
     gum spin --title="Formatting boot drive" -- bash -c "set -e; format_boot_bcachefs $bootdrive $rootsize ${bcachefs_root_opts[@]}"
 
@@ -364,8 +375,8 @@ function interactive_set_encryption() {
 
     data_password="$(gum input --header=" Data filesystem encryption key" --placeholder="password" --cursor.mode="hide" --password)"
 
-    while [[ ! "$data_password" = "$(gum input --header=" Confirm password" --placeholder="password" --cursor.mode="hide" --password)" ]]; do
-        data_password="$(gum input --header=" Data filesystem encryption key (mismatch, try again)" --placeholder="password" --cursor.mode="hide" --password)"
+    while [[ -z "$data_password" || "$data_password" != "$(gum input --header=" Confirm password" --placeholder="password" --cursor.mode="hide" --password)" ]]; do
+        data_password="$(gum input --header=" Data filesystem encryption key (empty or mismatched, try again)" --placeholder="password" --cursor.mode="hide" --password)"
     done
 
     tang_server="$(gum input --header=" Tang server (network signing)" --placeholder="address:port (leave blank to skip)")"
@@ -487,8 +498,9 @@ gum join "$(gum style --foreground=72 "System:")" "$sysname"
 write_minimal_flake
 
 # What the system mounts says how to lay out its drives.
+# A lock file would hold the install to our flake as it is now, before the drives' unlock file.
 layout="$(gum spin --title="Reading ${sysname}'s configuration" --show-stdout -- \
-    nix eval --raw "$minimal_flake#nixosConfigurations.$sysname.config.fileSystems" \
+    nix eval --no-write-lock-file --raw "$minimal_flake#nixosConfigurations.$sysname.config.fileSystems" \
     --apply 'mounts: mounts."/".fsType + (if mounts ? "/data" then " data" else "")')"
 read -r root_fs has_data <<<"$layout"
 
