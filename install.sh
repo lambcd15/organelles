@@ -498,9 +498,8 @@ gum join "$(gum style --foreground=72 "System:")" "$sysname"
 write_minimal_flake
 
 # What the system mounts says how to lay out its drives.
-# A lock file would hold the install to our flake as it is now, before the drives' unlock file.
 layout="$(gum spin --title="Reading ${sysname}'s configuration" --show-stdout -- \
-    nix eval --no-write-lock-file --raw "$minimal_flake#nixosConfigurations.$sysname.config.fileSystems" \
+    nix eval --raw "$minimal_flake#nixosConfigurations.$sysname.config.fileSystems" \
     --apply 'mounts: mounts."/".fsType + (if mounts ? "/data" then " data" else "")')"
 read -r root_fs has_data <<<"$layout"
 
@@ -520,6 +519,9 @@ generate_ssh_key
 interactive_join_tailnet
 
 gum style --border=thick "Installing a minimal NixOS"
+
+# Its lock holds it to our flake as first read, before the drives' unlock file was pulled
+gum spin --title="Updating the configuration" -- nix flake update --flake "$minimal_flake"
 
 if ! gum confirm --affirmative="Continue" --negative="Abort" "Proceed with NixOS install?"; then
     gum join --align=center --vertical \
