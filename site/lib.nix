@@ -192,7 +192,7 @@ rec {
                   usesStateDir ? (service != null),
                   subdomain, port, proxy ? true, branding ? { }, admin ? "admin", extra-groups ? [],
                   auth ? {}, cacheSubdirs ? [], stateSubdirs ? null, health ? null,
-                  followsPrimary ? false, prefersPrimary ? false,
+                  followsPrimary ? false, prefersPrimary ? false, proxyable ? true,
                   clients ? [], client-users ? [], ports ? {}, secrets ? {}, mail ? null, extraOptions ? {} }:
     {
       name = lib.mkOption {
@@ -338,6 +338,11 @@ rec {
           Nothing of the app listens on a port not declared here or as `port`.
           Another app's units reaching one add themselves to its `clients`.
         '';
+      };
+      proxyable = lib.mkOption {
+        type = lib.types.bool;
+        default = proxyable;
+        description = "Whether the ${name} app works behind a DNS provider's proxy, such as Cloudflare's";
       };
       followsPrimary = lib.mkOption {
         type = lib.types.bool;

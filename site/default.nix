@@ -90,8 +90,8 @@ in {
         description = ''
           Records the site declares outright rather than any host serving: mail,
           verification, DKIM and the like. dns-pooler asserts them, and deletes
-          any record in the zone that is neither declared nor derived nor
-          ignored.
+          any other record that is neither derived nor ignored: at Bunny
+          whoever made it, at Cloudflare only its own.
         '';
       };
       ignore = lib.mkOption {

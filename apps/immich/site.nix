@@ -11,6 +11,7 @@
     service = "immich-server";
     usesStateDir = false;
     subdomain = "photos";
+    proxyable = false; # uploads pass Cloudflare's 100 MB limit
     port = 2283;
     ports.machine-learning = { port = 3003; unit = "immich-machine-learning"; clients = [ "immich-server" ]; };
     auth = {

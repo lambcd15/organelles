@@ -65,6 +65,7 @@ in {
     # its state lives in the shared Postgres and the blob store
     usesStateDir = false;
     subdomain = "mail";
+    proxyable = false; # mail clients connect to its name too
     port = 8460;
     proxy = false;
     # each query of Stalwart's goes to the primary, so a request had best go beside it
