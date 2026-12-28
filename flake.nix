@@ -30,7 +30,7 @@
         databases
         dns-pooler
         high-availability
-        mail
+        (if (import ./site.nix).mail.domains or { } != { } then mail else ./apps/mail/relay.nix)
         meilisearch
         site-config
         status

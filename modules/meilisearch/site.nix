@@ -1,15 +1,17 @@
 { config, lib, site-lib, ... }:
 
 let
-  inherit (config.site.meilisearch) host;
+  inherit (config.site.meilisearch) host keys;
   inherit (config.site.ports.meilisearch) port;
   inherit (site-lib) mesh;
 in {
   options.site.meilisearch = {
     host = lib.mkOption {
       type = lib.types.str;
+      default = config.site.databases.primary;
+      defaultText = lib.literalExpression "config.site.databases.primary";
       example = "nucleus";
-      description = "The host that runs Meilisearch";
+      description = "The host that runs Meilisearch, where any `keys` are declared";
     };
     url = lib.mkOption {
       type = lib.types.str;
@@ -34,7 +36,7 @@ in {
       meilisearch-keys = [ config.site.meilisearch.host ];
     } // { hosts = [ config.site.meilisearch.host ]; };
   };
-  config.site.secrets = {
+  config.site.secrets = lib.mkIf (keys != { }) {
     meilisearch-master = { kind = "key"; generate = "rand"; hosts = [ host ]; units = [ "meilisearch-keys" ]; };
   };
 }
