@@ -16,7 +16,7 @@ let
   peer-port = config.site.ports.dns-pooler-peer.port;
   # /status for the local monitor, unauthenticated, so loopback only
   status-port = config.site.ports.dns-pooler-status.port;
-  credential-path = config.site.secrets.bunny-dns-key.credentials.dns-pooler;
+  credential-path = dns.key.credentials.dns-pooler;
   mesh-endpoint = host: "[${config.site.mesh.addresses.${host}}]:${toString peer-port}";
   enabled-apps = lib.filter (app: app.enabled && app.host != null)
     (lib.attrValues config.site.apps);
@@ -57,8 +57,9 @@ let
     health.tls = true;
     inherit (dns) ignore;
     provider = {
-      name = "bunny";
+      name = dns.provider;
       credential_file = credential-path;
+    } // lib.optionalAttrs (dns.provider == "bunny") {
       monitoring.type = "http";
     };
     peers = {

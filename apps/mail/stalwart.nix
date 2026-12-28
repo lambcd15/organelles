@@ -51,7 +51,7 @@ let
   settings = pkgs.writeText "stalwart-settings.ndjson" (import ./stalwart-settings.nix { inherit lib; } addressing {
     inherit domain hostname public-ports dkim-selector max-message-bytes filing-script log-dir mta-sts;
     mesh-address = config.site.mesh.addresses.${this-host};
-    acme = { contact = "postmaster@${domain}"; bunny-key = credential config.site.secrets.bunny-dns-key; };
+    acme = { contact = "postmaster@${domain}"; dns = { inherit (config.site.dns) provider; key = credential config.site.dns.key; }; };
     # A lone Stalwart keeps it in memory, with nothing to coordinate
     in-memory-store = if !databases.replicated then { "@type" = "Default"; } else {
       "@type" = "RedisSentinel";

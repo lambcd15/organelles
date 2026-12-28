@@ -45,6 +45,18 @@ in {
       };
     };
     dns = {
+      provider = lib.mkOption {
+        type = lib.types.enum [ "bunny" "cloudflare" ];
+        default = "bunny";
+        description = "Who hosts the domain's DNS zone";
+      };
+      key = lib.mkOption {
+        type = lib.types.attrs;
+        readOnly = true;
+        default = config.site.secrets."${config.site.dns.provider}-dns-key";
+        defaultText = lib.literalMD "the `<provider>-dns-key` secret";
+        description = "The provider's API key, as a declared secret";
+      };
       host-domain = lib.mkOption {
         type = lib.types.str;
         default = "hosts";

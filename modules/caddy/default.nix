@@ -4,7 +4,12 @@
 # goes first since Caddy keeps the source order of handles it cannot rank by a single path.
 
 let
-  inherit (config.site) databases;
+  inherit (config.site) databases dns;
+  # Each provider's plugin, with the hash of Caddy's source holding it and the others below
+  dns-plugin = {
+    bunny = { version = "v1.2.0"; hash = "sha256-bvnbo/2YAxuzOL6Avfm5zd0RZLkYEg3I+yFxWx1HatY="; };
+    cloudflare = { version = "v0.2.4"; hash = "sha256-Dmr2QgD2BJlm7PzUG4SOF0b1t1+3TN99zq7Y5QZvdHo="; };
+  }.${dns.provider};
   this-host = config.site.server.host;
   # hosts is filled only in the flake's final evaluation; before it, enabled says what runs here
   runs-here = app: if app.hosts == [ ] then app.enabled else lib.elem this-host app.hosts;
@@ -82,12 +87,12 @@ in {
       enable = true;
       package = pkgs.caddy.withPlugins {
         plugins = [
-          "github.com/caddy-dns/bunny@v1.2.0"
+          "github.com/caddy-dns/${dns.provider}@${dns-plugin.version}"
           "github.com/tecosaur/caddy-fs-git@v0.0.0-20261101180219-0b62135bc0e2"
           "github.com/caddyserver/replace-response@v0.0.0-20250618171559-80962887e4c6"
           "github.com/mholt/caddy-l4@v0.1.2"
         ];
-        hash = "sha256-bvnbo/2YAxuzOL6Avfm5zd0RZLkYEg3I+yFxWx1HatY=";
+        inherit (dns-plugin) hash;
       };
       globalConfig =
         ''
@@ -95,7 +100,7 @@ in {
         # the system resolver, whose cache can trail a nameserver change by
         # a day and wait on a provider no longer authoritative.
         cert_issuer acme {
-            dns bunny {file.${config.site.secrets.bunny-dns-key.credentials.caddy}}
+            dns ${dns.provider} {file.${dns.key.credentials.caddy}}
             resolvers 1.1.1.1 8.8.8.8
         }
         '';

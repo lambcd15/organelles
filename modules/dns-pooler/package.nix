@@ -5,14 +5,14 @@
 
 buildGoModule {
   pname = "dns-pooler";
-  version = "0.1.0-unstable-2026-11-18";
+  version = "0.1.0-unstable-2026-12-28";
 
   src = fetchFromGitea {
     domain = "code.tecosaur.net";
     owner = "tec";
     repo = "dns-pooler";
-    rev = "9399919409609baf63938ac1f4d5f06c7a6e2f60";
-    hash = "sha256-LB9RpnO6zuwHDJIj7BYejgk5ppOJ+jubz5+8GR7mIkQ=";
+    rev = "b214dafe1f38d3b54afeb59a6896ca932b7829ea";
+    hash = "sha256-bkxgeapGnaVnGrJpPxBoWVrJs67r8R54an10ff748/o=";
   };
 
   vendorHash = "sha256-D8rsQO3nO56DbNKTGnV8rA7trBFKRPqCptB4S+uUQ04=";

@@ -2,6 +2,7 @@
 
 let
   inherit (config.site) hosts;
+  inherit (config.site.dns) provider;
   preference = config.site.databases.hosts;
   inherit (site-lib) mesh local;
 in {
@@ -11,9 +12,9 @@ in {
     dns-pooler-status = local 9434 "dns-pooler" { gatus-aggregator-report = hosts; gatus-aggregator-aggregate = preference; };
   };
   config.site.secrets = {
-    bunny-dns-key = {
+    "${provider}-dns-key" = {
       kind = "credential";
-      description = "Bunny API key, for dns-pooler; it also keys the peer channel, so every node needs the same one";
+      description = "${lib.toSentenceCase provider} API key, for dns-pooler; it also keys the peer channel, so every node needs the same one";
       units = { dns-pooler = config.site.hosts; caddy = config.site.hosts; };
     };
   };

@@ -18,7 +18,7 @@ addressing:
   search-store,
   # site.mail.oidc, to sign in through Authelia
   oidc,
-  # { contact; bunny-key; }, to obtain the hostname's certificate by DNS-01 through Bunny
+  # { contact; dns = { provider; key; }; }, to obtain the hostname's certificate by DNS-01
   acme,
   # Sending domain -> path of its PEM DKIM key
   dkim-keys,
@@ -515,7 +515,7 @@ let
       };
     })
     (upsert "DnsServer" [ "description" ] {
-      dns = { "@type" = "Bunny"; description = "Bunny"; secret = file acme.bunny-key; };
+      dns = let name = lib.toSentenceCase acme.dns.provider; in { "@type" = name; description = name; secret = file acme.dns.key; };
     })
     (upsert "Domain" [ "name" ] {
       "domain-${domain}" = {
