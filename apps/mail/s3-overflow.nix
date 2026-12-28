@@ -1,4 +1,4 @@
-{ config, lib, pkgs, ... }:
+{ config, lib, pkgs, site-lib, ... }:
 
 # The S3 gateway beside each Stalwart, where there is an overflow cluster to spill to;
 # gateways on several hosts share locks (Postgres) and heat (Valkey). Without one,
@@ -25,7 +25,7 @@ let
     endpoint = "http://127.0.0.1:${toString mail-ports.s3-gateway.port}";
     bucket = "mail";
     inherit (garage.primary) region;
-    access-key-id = lib.removeSuffix "\n" (builtins.readFile ../../secrets/keys/s3-overflow-client.id);
+    access-key-id = lib.removeSuffix "\n" (builtins.readFile (site-lib.secrets-dir + "/keys/s3-overflow-client.id"));
     secret = config.site.apps.mail.secrets.s3-overflow-client;
     inherit max-object-bytes;
     # it may try the primary, then spill to the overflow

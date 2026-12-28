@@ -1,4 +1,4 @@
-{ config, lib, pkgs, ... }:
+{ config, lib, pkgs, site-lib, ... }:
 
 # Stalwart, its sign-in through Authelia, and the mail records dns-pooler asserts. Each start
 # applies the settings through stalwart-provision.nix, leaving no standing administrator.
@@ -21,7 +21,7 @@ let
   dkim-domains = map (d: d.name) (lib.filter (d: d.signs) addressing.domains);
   dkim-selector = "stalwart";
   dkim-record = name:
-    let record = ../../secrets/keys + "/dkim-${name}.txt";
+    let record = site-lib.secrets-dir + "/keys/dkim-${name}.txt";
     in if builtins.pathExists record then lib.removeSuffix "\n" (builtins.readFile record)
        else throw "mail: no DKIM key for ${name}; add dkim-${name}:dkim to secrets/scripts/init-keys.sh and run it";
   credential = secret: secret.credentials.stalwart;

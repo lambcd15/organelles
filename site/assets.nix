@@ -1,4 +1,4 @@
-{ lib, pkgs, stdenvNoCC, primary, secondary, logo }:
+{ lib, pkgs, stdenvNoCC, primary, secondary, logo, modules-by-name }:
 
 # TODO: Investigate using <https://github.com/jtippet/IcoTools> for
 # smaller .ico files. See: <https://github.com/oxipng/oxipng/issues/440>.
@@ -14,16 +14,13 @@ let
   ];
   # Every app's and module's assets/, each under its folder's name, built by its own build.sh;
   # a favicon.svg beside an app's default.nix counts as one in its assets/
-  owners = lib.concatMap (root: let entries = builtins.readDir root; in
-    lib.concatMap (name: let
-      dir = root + "/${name}";
+  owners = lib.concatLists (lib.mapAttrsToList (name: dir: let
       assets = lib.optional (builtins.pathExists (dir + "/assets")) (dir + "/assets");
       favicon = lib.optional (builtins.pathExists (dir + "/favicon.svg")) (dir + "/favicon.svg");
     in if favicon != [ ] && builtins.pathExists (dir + "/assets/favicon.svg")
       then throw "site-assets: ${name} has both favicon.svg and assets/favicon.svg; keep one"
       else lib.optional (assets != [ ] || favicon != [ ]) { inherit name assets favicon; })
-      (lib.filter (name: entries.${name} == "directory") (lib.attrNames entries)))
-    [ ../apps ../modules ];
+    modules-by-name);
   build = pkgs.writeText "build-assets.sh" ''
     ${builtins.readFile ./assets.sh}
     for dir in */; do

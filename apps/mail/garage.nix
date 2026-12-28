@@ -1,4 +1,4 @@
-{ config, lib, pkgs, ... }:
+{ config, lib, pkgs, site-lib, ... }:
 
 # Mail bodies live in the primary Garage, and the overflow cluster keeps what the primary
 # cannot take while it is down. No host runs both. A meshed cluster's node keys are
@@ -13,7 +13,7 @@ let
   region = "garage";
   inherit (config.site.mail) storage;
   ports = config.site.apps.mail.ports;
-  keys = ../../secrets/keys;
+  keys = site-lib.secrets-dir + "/keys";
   address = host: config.site.mesh.addresses.${host};
   sidecar = name: lib.removeSuffix "\n" (builtins.readFile (keys + "/${name}"));
   node-id = host: sidecar "garage-node-${host}.pub";

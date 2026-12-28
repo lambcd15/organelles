@@ -1,4 +1,4 @@
-{ config, lib, pkgs, ... }:
+{ config, lib, pkgs, site-lib, ... }:
 
 # A static mesh for inter-node traffic, off the tailnet so it depends on no
 # service the cluster hosts.
@@ -8,7 +8,7 @@ let
   inherit (config.site.ports.wireguard) port;
   this-host = config.site.server.host;
   address = name: config.site.mesh.addresses.${name};
-  key-file = name: ../secrets/keys + "/wg-${name}.pub";
+  key-file = name: site-lib.secrets-dir + "/keys/wg-${name}.pub";
   public-key = name: lib.removeSuffix "\n" (builtins.readFile (key-file name));
   mesh-servers = lib.unique (map (listener: listener.unit) (lib.filter (listener:
     listener.exposure == "mesh" && listener.unit != null && lib.elem this-host listener.hosts)

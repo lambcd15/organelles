@@ -125,17 +125,13 @@ function write_minimal_flake() {
     inherit (nixpkgs) lib;
     full = conf.nixosConfigurations.${name};
     site-lib = import "${conf}/site/lib.nix" { inherit lib; };
-    # As the full flake names them, by path so that the hardware's can be told
-    modules = lib.listToAttrs (lib.concatMap (root: map (entry:
-      lib.nameValuePair (lib.removeSuffix ".nix" entry) "${root}/${entry}")
-      (lib.attrNames (builtins.readDir root))) [ "${conf}/apps" "${conf}/modules" ]);
-    hardware = lib.filter (module: lib.isString module && lib.hasPrefix "hardware-" (baseNameOf module))
-      (import "${conf}/conf/hosts.nix" modules).hosts.${name}.modules;
+    hardware = lib.filter (module: lib.isPath module && lib.hasPrefix "hardware-" (baseNameOf module))
+      (import "${conf}/conf/hosts.nix" site-lib.modules-by-name).hosts.${name}.modules;
   in {
     nixosConfigurations.${name} = lib.nixosSystem {
       system = "x86_64-linux";
       specialArgs = { inputs = conf.inputs // { self = conf; }; inherit site-lib; };
-      modules = site-lib.site-modules [ "${conf}/apps" "${conf}/modules" ] ++
+      modules = site-lib.site-modules ++
         (if hardware == [ ] then throw "conf/hosts.nix gives ${name} no hardware- module; add the one for its machine" else hardware) ++ [
         agenix.nixosModules.default
         flake-utils-plus.nixosModules.autoGenFromInputs

@@ -6,7 +6,7 @@ let
   inherit (config.site) domain;
   apps = lib.filterAttrs (_: app: app.enabled) config.site.apps;
   id-of = app: lib.toLower (lib.replaceStrings [ " " ] [ "-" ] app.name);
-  digest = id: lib.removeSuffix "\n" (builtins.readFile (../../secrets/oidc + "/${id}-hash.txt"));
+  digest = id: lib.removeSuffix "\n" (builtins.readFile (site-lib.secrets-dir + "/oidc/${id}-hash.txt"));
   policy = app: let
     inherit (app.auth.policy) users admins;
     admin-group = lib.optional (app.groups.admin != null) "group:${app.groups.admin}";

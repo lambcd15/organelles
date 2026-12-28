@@ -1,4 +1,4 @@
-{ config, lib, pkgs, ... }:
+{ config, lib, pkgs, site-lib, ... }:
 
 # One Meilisearch, shared over the mesh. Each client holds a key scoped to its own indexes:
 # Meilisearch derives a key as the HMAC of its uid under the master key, so init-keys.sh
@@ -8,7 +8,7 @@
 let
   inherit (config.site.meilisearch) host url keys;
   inherit (config.site.ports.meilisearch) port;
-  uid = name: lib.removeSuffix "\n" (builtins.readFile (../../secrets/keys + "/meilisearch-${name}.uid"));
+  uid = name: lib.removeSuffix "\n" (builtins.readFile (site-lib.secrets-dir + "/keys/meilisearch-${name}.uid"));
   # Named site:<name>, so keys no longer declared are recognised and removed
   wanted = lib.mapAttrsToList (name: indexes: {
     uid = uid name;
