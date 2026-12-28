@@ -33,6 +33,7 @@
         status
         system
         tailscale
+        wireguard-mesh
         zsh
       ]);
       machines = {
