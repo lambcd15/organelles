@@ -8,6 +8,7 @@
     guide = ./guide.html;
     description = "SFTP server";
     subdomain = "files";
+    proxyable = false; # uploads pass Cloudflare's 100 MB limit
     port = 8083;
     branding = {
       "/static/img/*" = "sftpgo/";

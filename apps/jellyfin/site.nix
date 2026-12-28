@@ -9,6 +9,7 @@
     description = "media server";
     simpleicon = "jellyfin";
     subdomain = "media";
+    proxyable = false; # Cloudflare's terms restrict serving video
     port = 8096;
     proxy = false;
     branding."/web/*.ico" = "jellyfin/jellyfin.ico";

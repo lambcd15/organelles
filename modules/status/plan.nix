@@ -33,8 +33,8 @@ let
     (lib.filter
       (app: app.enabled && app.hosts != [ ] && (app.service != null || app.health != null))
       (lib.mapAttrsToList (id: app: app // { inherit id; }) config.site.apps)));
-  # an app is public where its hosts' Caddy serves its subdomain
-  is-public = app: lib.any (host: lib.elem app.subdomain (dns.served.${host} or [ ])) app.hosts;
+  # an app is public where its hosts' Caddy serves its subdomain; another host has to check that
+  is-public = app: lib.length hosts > 1 && lib.any (host: lib.elem app.subdomain (dns.served.${host} or [ ])) app.hosts;
   grace = app: if app.health == null then null else app.health.startupGrace;
   units = lib.concatMap (host: map (unit: unit // { inherit host; }) (config.site.status.fleet-units.${host} or [ ])) hosts;
   local-group = host: "Services on ${host}";

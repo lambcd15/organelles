@@ -7,6 +7,7 @@
     homepage = "https://headscale.net";
     description = "mesh virtual private network";
     subdomain = "headscale";
+    proxyable = false; # Tailscale's protocol does not survive Cloudflare
     port = 8174;
     proxy = false;
     ports = {

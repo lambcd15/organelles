@@ -44,6 +44,16 @@ in {
         description = "Every host's mesh address, by host name";
       };
     };
+    private-addresses = lib.mkOption {
+      type = lib.types.attrsOf (lib.types.nonEmptyListOf lib.types.str);
+      default = { };
+      example = { nucleus = [ "100.101.102.103" ]; };
+      description = ''
+        The addresses of hosts reached only privately, such as over Tailscale,
+        by host name. DNS gives these rather than the public ones it detects,
+        and what they serve is not proxied.
+      '';
+    };
     dns = {
       provider = lib.mkOption {
         type = lib.types.enum [ "bunny" "cloudflare" ];
@@ -90,8 +100,8 @@ in {
         description = ''
           Records the site declares outright rather than any host serving: mail,
           verification, DKIM and the like. dns-pooler asserts them, and deletes
-          any record in the zone that is neither declared nor derived nor
-          ignored.
+          any other record that is neither derived nor ignored: at Bunny
+          whoever made it, at Cloudflare only its own.
         '';
       };
       ignore = lib.mkOption {

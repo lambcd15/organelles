@@ -8,6 +8,7 @@
     description = "personal software forge";
     simpleicon = "forgejo";
     subdomain = "code";
+    proxyable = false; # Git over SSH uses its name too
     port = 3002;
     proxy = false;
     # git over SSH calls its internal API from the session pam_systemd gives it, outside any unit
