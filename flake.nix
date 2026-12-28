@@ -24,7 +24,7 @@
         nixpkgs.lib.mapAttrsToList (name: _: root + "/${name}") (builtins.readDir root)) [ ./apps ./modules ]);
       core-modules = site-lib.site-modules [ ./apps ./modules ] ++ [ { site = import ./site.nix; } ] ++ (with modules; [
         agenix.nixosModules.default
-        beszel-agent
+        # beszel-agent
         caddy
         databases
         dns-pooler
@@ -44,7 +44,7 @@
           modules = with modules; [
             authelia
             lldap
-            beszel-hub
+            # beszel-hub
             data-mounts
             hardware-nas
             home-assistant
