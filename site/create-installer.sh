@@ -2,7 +2,7 @@
 self=$(realpath "$0")
 if [ -z "$CONF_REPO_URL" ]; then
   repo_url=$(
-    git -C "$(dirname "$self")" remote get-url origin |
+    git remote get-url origin |
     sed -E '
       /^https?:\/\//b                    # already OK → branch to end
       s#^(ssh://)?([^@]+@)?([^/:]+)[:/](.+)$#https://\3/\4#
@@ -64,9 +64,10 @@ exit 0
                 '';
               };
             };
-            nix.settings.experimental-features = [
-              "nix-command" "flakes"
-            ];
+            nix.settings = {
+              experimental-features = [ "nix-command" "flakes" ];
+              accept-flake-config = true; # the repository is the site's own
+            };
           })
         ];
       };

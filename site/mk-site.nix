@@ -119,6 +119,10 @@ in flake-utils-plus.lib.mkFlake {
     })
     hosts);
 
+  minimalConfigurations = builtins.mapAttrs
+    (name: setup: import ./minimal.nix { inherit inputs site-lib; } name { inherit setup; inherit (host-systems.${name}.config) site; })
+    hosts;
+
   deploy.nodes = (builtins.mapAttrs
     (name: _: {
       hostname = self.nixosConfigurations.${name}.config.site.server.deploy-address;
@@ -140,15 +144,16 @@ in flake-utils-plus.lib.mkFlake {
         inputs.deploy-rs.packages.${system}.default
       ];
     };
-    apps.secrets = {
-      type = "app";
-      program = "${import ./secrets-tool.nix {
+    apps = nixpkgs.lib.mapAttrs (name: package: { type = "app"; program = "${package}/bin/${name}"; }) (import ./installer.nix {
+      pkgs = channels.nixpkgs;
+    } // {
+      secrets = import ./secrets-tool.nix {
         inherit site-lib;
         pkgs = channels.nixpkgs;
         agenix = agenix.packages.${channels.nixpkgs.stdenv.hostPlatform.system}.default;
         inherit ((builtins.head (builtins.attrValues self.nixosConfigurations)).config) site;
-      }}/bin/secrets";
-    };
+      };
+    });
   });
 
   checks = builtins.mapAttrs (system: deployLib: deployLib.deployChecks self.deploy

@@ -1,5 +1,5 @@
-#!/usr/bin/env nix-shell
-#!nix-shell -i bash -p bash bcachefs-tools btrfs-progs curl clevis git gptfdisk gum nixVersions.latest tailscale util-linux
+#!/usr/bin/env bash
+# Installs one of a site's hosts, from the installer image: `nix run .#install` in its repository
 
 set -euo pipefail
 
@@ -8,20 +8,18 @@ if [ "$EUID" -ne 0 ]
   exit 2
 fi
 
-scriptdir="$(dirname "$(realpath "$0")")"
-
-if [ ! -d "$scriptdir/.git" ]
-  then echo "Please clone from git repository!"
-  exit 3
-fi
+site_dir="$(git rev-parse --show-toplevel)" ||
+  { echo "Please run from inside the site's repository!"
+    exit 3
+  }
 
 function self_update() {
-    local old_rev="$(git -C "$scriptdir" rev-parse HEAD)"
-    gum spin -s line --spinner.foreground=185 --title="Checking for updates" -- git -C "$scriptdir" pull --rebase
-    if [ "$(git -C "$scriptdir" rev-parse HEAD)" != "$old_rev" ] && \
-        ! git -C "$scriptdir" diff --quiet "$old_rev"..HEAD -- "$(realpath "$0")"; then
+    local old_rev="$(git -C "$site_dir" rev-parse HEAD)"
+    gum spin -s line --spinner.foreground=185 --title="Checking for updates" -- git -C "$site_dir" pull --rebase
+    if [ "$(git -C "$site_dir" rev-parse HEAD)" != "$old_rev" ]; then
         gum style --foreground=221 " New version available, restarting installer..."
-        exec env INHIBIT_UPDATE_CHECK=1 "$0" "$@"
+        exec env INHIBIT_UPDATE_CHECK=1 nix --extra-experimental-features "nix-command flakes" \
+            run --accept-flake-config "$site_dir#install"
     fi
 }
 
@@ -110,49 +108,6 @@ function interactive_join_tailnet() {
     gum join "$(gum style --foreground=72 "Address:")" "$(tailscale --socket="$socket" ip -4)"
     kill "$daemon"
     wait "$daemon" || true
-}
-
-# Writes a flake of one minimal system: the machine's hardware, the base system and Tailscale,
-# enough to boot, be reached and be deployed to. Without site.hosts nothing is any host's, so
-# it holds no secrets.
-function write_minimal_flake() {
-    minimal_flake="$(mktemp -d)"
-    {
-        echo "{ inputs.conf.url = \"git+file://$scriptdir\";"
-        echo "  outputs = { conf, ... }: let name = \"$sysname\";"
-        cat <<'EOF'
-    inherit (conf.inputs) nixpkgs agenix flake-utils-plus;
-    inherit (nixpkgs) lib;
-    full = conf.nixosConfigurations.${name};
-    site-lib = import "${conf}/site/lib.nix" { inherit lib; };
-    hardware = lib.filter (module: lib.isPath module && lib.hasPrefix "hardware-" (baseNameOf module))
-      (import "${conf}/conf/hosts.nix" site-lib.modules-by-name).hosts.${name}.modules;
-  in {
-    nixosConfigurations.${name} = lib.nixosSystem {
-      system = "x86_64-linux";
-      specialArgs = { inputs = conf.inputs // { self = conf; }; inherit site-lib; };
-      modules = site-lib.site-modules ++
-        (if hardware == [ ] then throw "conf/hosts.nix gives ${name} no hardware- module; add the one for its machine" else hardware) ++ [
-        agenix.nixosModules.default
-        flake-utils-plus.nixosModules.autoGenFromInputs
-        "${conf}/site"
-        "${conf}/modules/system"
-        "${conf}/modules/tailscale"
-        {
-          networking.hostName = name;
-          site = {
-            inherit (full.config.site) domain server;
-            ports = { ssh.hosts = [ name ]; tailscale.hosts = [ name ]; };
-            confine.mode = "off";
-            meilisearch.host = name;
-          };
-        }
-      ];
-    };
-  };
-}
-EOF
-    } > "$minimal_flake/flake.nix"
 }
 
 # 
@@ -400,14 +355,14 @@ function interactive_set_encryption() {
     gum style --border=rounded --border-foreground="45" \
         "Paste the Clevis JWE content into secrets/keys/clevis-$sysname.jwe and then push it"
     gum confirm --affirmative="Done" --negative="Abort" "Is the Clevis JWE file committed and pushed?"
-    gum spin --title="Pulling..." --show-stdout -- git -C "$scriptdir" pull --rebase
-    while [ ! -f "$scriptdir/secrets/keys/clevis-$sysname.jwe" ]; do
+    gum spin --title="Pulling..." --show-stdout -- git -C "$site_dir" pull --rebase
+    while [ ! -f "$site_dir/secrets/keys/clevis-$sysname.jwe" ]; do
         gum confirm --affirmative="Retry" --negative="Abort" --selected.background=209 --prompt.foreground=181 "File does not exist!" || exit 1
-        gum spin --title="Pulling..." --show-stdout -- git -C "$scriptdir" pull --rebase
+        gum spin --title="Pulling..." --show-stdout -- git -C "$site_dir" pull --rebase
     done
-    while [ "$(cat "$scriptdir/secrets/keys/clevis-$sysname.jwe")" != "$clevis_jwe" ]; do
+    while [ "$(cat "$site_dir/secrets/keys/clevis-$sysname.jwe")" != "$clevis_jwe" ]; do
         gum confirm --affirmative="Retry" --negative="Abort" --selected.background=209 --prompt.foreground=181 "File content does not match!" || exit 1
-        gum spin --title="Pulling..." --show-stdout -- git -C "$scriptdir" pull --rebase
+        gum spin --title="Pulling..." --show-stdout -- git -C "$site_dir" pull --rebase
     done
 }
 
@@ -484,14 +439,13 @@ function interactive_restore_host_state() {
 # 
 # Entrypoint
 
-sysname="$(gum spin --title="Reading the flake" --show-stdout -- nix eval --raw "$scriptdir#nixosConfigurations" \
+sysname="$(gum spin --title="Reading the flake" --show-stdout -- nix eval --raw "$site_dir#minimalConfigurations" \
     --apply 'systems: builtins.concatStringsSep "\n" (builtins.attrNames systems)' | gum choose --header=" System designation")"
 gum join "$(gum style --foreground=72 "System:")" "$sysname"
-write_minimal_flake
 
 # What the system mounts says how to lay out its drives.
 layout="$(gum spin --title="Reading ${sysname}'s configuration" --show-stdout -- \
-    nix eval --raw "$minimal_flake#nixosConfigurations.$sysname.config.fileSystems" \
+    nix eval --raw "$site_dir#minimalConfigurations.$sysname.config.fileSystems" \
     --apply 'mounts: mounts."/".fsType + (if mounts ? "/data" then " data" else "")')"
 read -r root_fs has_data <<<"$layout"
 
@@ -512,20 +466,24 @@ interactive_join_tailnet
 
 gum style --border=thick "Installing a minimal NixOS"
 
-# Its lock holds it to our flake as first read, before the drives' unlock file was pulled
-gum spin --title="Updating the configuration" -- nix flake update --flake "$minimal_flake"
-
 if ! gum confirm --affirmative="Continue" --negative="Abort" "Proceed with NixOS install?"; then
     gum join --align=center --vertical \
         "$(gum style --foreground=217 "Remaining install steps")" \
         "$(gum style --border=rounded --border-foreground=217 \
-"1. nixos-install --root ${MNT} --flake ${minimal_flake}#${sysname} --no-root-passwd
-2. umount -R ${MNT}
-3. shutdown -h now")"
+"1. nix build --store ${MNT} --out-link ${MNT}/tmp/system ${site_dir}#minimalConfigurations.${sysname}.config.system.build.toplevel
+2. nixos-install --root ${MNT} --system \$(readlink ${MNT}/tmp/system) --no-root-passwd
+3. umount -R ${MNT}
+4. shutdown -h now")"
     exit 1
 fi
 
-nixos-install --root "$MNT" --flake "$minimal_flake#$sysname" --no-root-passwd
+# As nixos-install does for a flake's nixosConfigurations: built in the new system's own store, and
+# with its space, taking what it can from this one's
+mkdir -m 1777 -p "$MNT/tmp"
+TMPDIR="$MNT/tmp" nix build --store "$MNT" --extra-substituters "auto?trusted=1" --out-link "$MNT/tmp/system" \
+    "$site_dir#minimalConfigurations.$sysname.config.system.build.toplevel"
+nixos-install --root "$MNT" --system "$(readlink "$MNT/tmp/system")" --no-root-passwd
+rm "$MNT/tmp/system"
 umount -R "${MNT}"
 
 gum confirm --affirmative="Shutdown" --negative="No" "Installation complete, shutdown now?" &&
