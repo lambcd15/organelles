@@ -6,12 +6,12 @@
 # is direct, flattened to that host's own addresses; a name several serve
 # is a pool of its own name, which Bunny steers to the nearest healthy one.
 # Each is checked through its app where site.apps knows one, and through
-# Caddy otherwise. Every address is detected at runtime rather than declared.
+# Caddy otherwise. Every address but a private one is detected at runtime.
 # Without HA each name has one host, and its record follows the configuration
 # alone, unchecked.
 
 let
-  inherit (config.site) domain hosts dns;
+  inherit (config.site) domain hosts dns private-addresses;
   inherit (config.site.databases) replicated;
   this-host = config.site.server.host;
   dns-pooler-pkg = pkgs.callPackage ./package.nix { };
@@ -29,7 +29,7 @@ let
   pooled-names = lib.optionals replicated
     (lib.attrNames (lib.filterAttrs (_: hosts: lib.length hosts > 1) servers));
   # Cloudflare's free certificate covers one level of subdomain
-  proxied-names = lib.filter (name: !lib.hasInfix "." name) (lib.subtractLists
+  proxied-names = lib.filter (name: !lib.hasInfix "." name && !lib.any (host: private-addresses ? ${host}) servers.${name}) (lib.subtractLists
     (map (app: app.subdomain) (lib.filter (app: !app.proxyable) enabled-apps))
     (lib.attrNames servers));
   # A served name's checks come from the app at that subdomain; names no app
@@ -59,7 +59,7 @@ let
     generation = inputs.self.lastModified;
     zone = domain;
     host_domain = dns.host-domain;
-    public = [ "auto" ];
+    public = private-addresses.${this-host} or [ "auto" ];
     # Every name is Caddy's to present a certificate for, so a host serving
     # one without (its ACME challenge failing, say) is withdrawn from it.
     health = if replicated then { tls = true; } else { check_services = false; failover = false; };
@@ -78,7 +78,7 @@ let
       wg_interface = "wg0";
     };
     peer = lib.genAttrs (lib.remove this-host hosts)
-      (host: { private = mesh-endpoint host; public = [ "auto" ]; });
+      (host: { private = mesh-endpoint host; public = private-addresses.${host} or [ "auto" ]; });
     pool = lib.genAttrs pooled-names (_: { });
     dynamic = lib.mapAttrsToList service-for servers;
     static = dns.records;
