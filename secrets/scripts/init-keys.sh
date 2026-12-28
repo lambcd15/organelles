@@ -15,6 +15,7 @@ tool_name="init-keys"
 # shellcheck source=lib.sh
 . "$secrets_dir/scripts/lib.sh"
 
+load_used_secrets
 declared_keys="$(generated_keys)"
 # a meilisearch key derives from meilisearch-master, so comes after every other key
 mapfile -t service_keys < <(awk -F: 'NF && $2 != "wireguard" { print ($2 == "meilisearch"), $0 }' <<<"$declared_keys" |
@@ -23,7 +24,7 @@ mapfile -t service_keys < <(awk -F: 'NF && $2 != "wireguard" { print ($2 == "mei
 function usage() {
     printf '\e[1mUsage:\e[0m init-keys.sh [\e[36m--list\e[0m]
 
-Generate any declared key in secrets/keys/ that does not yet exist; each is
+Generate any key in secrets/keys/ that a host uses and does not yet exist; each is
 declared in the site.nix of what uses it (site.secrets). Existing keys are left
 untouched and reported as present.
 
@@ -39,16 +40,16 @@ function generate_rand() {
         sed -n 's/^Random Value: //p'
 }
 
-function generate_rsa() {
-    local dir
+# In a subshell, whose exit cleans up: a RETURN trap would outlive the function
+function generate_rsa() (
     dir="$(mktemp -d)"
-    trap 'rm -rf "$dir"' RETURN
+    trap 'rm -rf "$dir"' EXIT
     # Authelia derives the public half, so only private.pem is kept.
     nix_run 'nixpkgs#authelia' -- crypto pair rsa generate --directory "$dir" >/dev/null ||
         die "authelia failed to generate an RSA keypair"
     [ -s "$dir/private.pem" ] || die "authelia wrote no private.pem"
     cat "$dir/private.pem"
-}
+)
 
 # Garage's node_key is libsodium's ed25519 secret key, seed then public key,
 # kept base64-encoded; the public half, hex as `garage node id` shows it, is

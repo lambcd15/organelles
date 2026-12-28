@@ -38,8 +38,8 @@ make-oidc.sh. Each script under scripts/ can also be run directly.
   \e[36m--list\e[0m   show the state of every managed secret
   \e[36m--help\e[0m   show this help
 
-With no arguments, every gap secrets.nix declares is filled, including OIDC
-credentials for an app it already names. Adding a \e[1mnew\e[0m app is the one thing that
+With no arguments, every secret the hosts use and lack is made, including OIDC
+credentials for the apps they run. Adding a \e[1mnew\e[0m app is the one thing that
 needs asking for, since nothing yet says it should exist
 (\e[36mmake.sh oidc --host HOST <app>\e[0m).\n'
 }
@@ -59,7 +59,7 @@ function list_oidc() {
         else
             printf '  %s %s (no hash)\n' "$mark_partial" "$name"
         fi
-    done < <(declared_secrets | grep '^oidc/.*-secret\.age$')
+    done < <(grep '^oidc/.*-secret\.age$' <<<"$SECRETS_IN_USE" || true)
     [ "$listed" -eq 1 ] || printf '  %s none\n' "$mark_absent"
 }
 
@@ -78,7 +78,7 @@ function list_unrostered() {
         else
             printf '  %s %s\n' "$mark_absent" "$(basename "$secret")"
         fi
-    done < <(declared_secrets)
+    done <<<"$SECRETS_IN_USE"
 }
 
 function list_all() {
@@ -126,7 +126,7 @@ function missing_oidc_apps() {
     local secret
     while IFS= read -r secret; do
         [ -e "$secrets_dir/$secret" ] || basename "$secret" -secret.age
-    done < <(declared_secrets | grep '^oidc/.*-secret\.age$')
+    done < <(grep '^oidc/.*-secret\.age$' <<<"$SECRETS_IN_USE" || true)
 }
 
 # One generator failing does not stop the rest; each is create-only anyway.
@@ -187,9 +187,9 @@ function script_for() {
 }
 
 case "${1-}" in
-    "") make_all; exit 0 ;;
+    "") load_used_secrets; make_all; exit 0 ;;
     --help) usage; exit 0 ;;
-    --list) list_all; exit 0 ;;
+    --list) load_used_secrets; list_all; exit 0 ;;
 esac
 
 command="$1"; shift

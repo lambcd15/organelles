@@ -45,7 +45,18 @@ function declared_secrets() {
         jq -r '.[]'
 }
 
-# `<name>:<generator>` for every declared key the scripts generate.
+# Sets SECRETS_IN_USE to the declared secrets some host uses, a line each. Exported, as
+# make.sh's scripts all want it and evaluating the flake is slow.
+function load_used_secrets() {
+    [ -z "${SECRETS_IN_USE-}" ] || return 0
+    SECRETS_IN_USE="$(nix eval --raw --accept-flake-config \
+        "$(realpath "$(dirname "$rules")/..")#nixosConfigurations" --apply \
+        'systems: builtins.concatStringsSep "\n" (builtins.head (builtins.attrValues systems)).config.site.secrets-in-use' | sort)" ||
+        die "could not evaluate the flake for the secrets its hosts use; it only sees files git tracks, so git add any new ones"
+    export SECRETS_IN_USE
+}
+
+# `<name>:<generator>` for every key in use that the scripts generate.
 function generated_keys() {
     nix-instantiate --eval --strict --json -E "
       let inherit (import $(realpath "$manifest")) site; in
@@ -53,7 +64,8 @@ function generated_keys() {
         if secret.kind == \"key\" && secret.generate != null
         then builtins.replaceStrings [ \"keys/\" \".age\" ] [ \"\" \"\" ] path + \":\" + secret.generate
         else null)
-        site.secret-files))" | jq -r '.[]'
+        site.secret-files))" | jq -r '.[]' |
+        while IFS=: read -r name kind; do ! grep -qxF "keys/$name.age" <<<"$SECRETS_IN_USE" || echo "$name:$kind"; done
 }
 
 # `<path>\t<description>` for every secret that gives one. Evaluated rather than
