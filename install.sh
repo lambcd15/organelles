@@ -487,8 +487,9 @@ gum join "$(gum style --foreground=72 "System:")" "$sysname"
 write_minimal_flake
 
 # What the system mounts says how to lay out its drives.
+# A lock file would hold the install to our flake as it is now, before the drives' unlock file.
 layout="$(gum spin --title="Reading ${sysname}'s configuration" --show-stdout -- \
-    nix eval --raw "$minimal_flake#nixosConfigurations.$sysname.config.fileSystems" \
+    nix eval --no-write-lock-file --raw "$minimal_flake#nixosConfigurations.$sysname.config.fileSystems" \
     --apply 'mounts: mounts."/".fsType + (if mounts ? "/data" then " data" else "")')"
 read -r root_fs has_data <<<"$layout"
 
