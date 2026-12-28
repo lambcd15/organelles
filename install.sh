@@ -92,14 +92,15 @@ function generate_ssh_key() {
 
 # Leaves the installed system signed in, so that it can be reached wherever it is.
 function interactive_join_tailnet() {
-    local login_server socket=/run/install-tailscaled.sock state="${MNT}/var/lib/tailscale" daemon
+    local login_server tag socket=/run/install-tailscaled.sock state="${MNT}/var/lib/tailscale" daemon
     gum style --border="thick" "Tailscale"
     gum confirm --affirmative="Join" --negative="Skip" "Join a tailnet?" || return 0
     login_server="$(gum input --header=" Login server" --placeholder="leave blank for Tailscale's own")"
+    tag="$(gum input --header=" Tag, needed to serve apps at tailnet names" --placeholder="tag:server (leave blank for none)")"
     mkdir -p -m 0700 "$state"
     tailscaled --statedir="$state" --socket="$socket" --tun=userspace-networking &>/tmp/tailscaled.log &
     daemon=$!
-    tailscale --socket="$socket" up --hostname="$sysname" --accept-dns=false ${login_server:+--login-server="$login_server"}
+    tailscale --socket="$socket" up --hostname="$sysname" --accept-dns=false ${login_server:+--login-server="$login_server"} ${tag:+--advertise-tags="$tag"}
     gum join "$(gum style --foreground=72 "Address:")" "$(tailscale --socket="$socket" ip -4)"
     kill "$daemon"
     wait "$daemon" || true
