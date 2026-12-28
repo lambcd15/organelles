@@ -44,5 +44,6 @@
   apps = {
     # beszel.publicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIL6RP5omIbCzQsC/NizUg56JgpgMdl0/VXmCAE0VyJlq";
     home-assistant.subdomain = "home";
+    sftpgo.subdomain = "storage";
   };
 }
