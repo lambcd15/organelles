@@ -26,71 +26,29 @@
         agenix.nixosModules.default
         beszel-agent
         caddy
-        crowdsec
         databases
         dns-pooler
-        high-availability
         (if (import ./site.nix).mail.domains or { } != { } then mail else ./apps/mail/relay.nix)
-        meilisearch
         site-config
         status
         system
         tailscale
-        vaultwarden
-        wireguard-mesh
         zsh
       ]);
       machines = {
-        golgi = {
+        spitfire = {
           server = {
             authoritative = true;
-            ipv6 = "2a01:4ff:f0:cc83";
           };
           modules = with modules; [
             authelia
             lldap
             beszel-hub
-            fava
-            hardware-hetzner
-            headscale
-            ntfy
-            # mealie
-            memos
-            microbin
-            rustical
-            site-root
-            syncthing
-          ];
-        };
-        centrosome = {
-          modules = with modules; [ hardware-oracle ];
-        };
-        nucleus = {
-          apps.llm.remotes = [ "tranquillity.lan:5521" ];
-          modules = with modules; [
-            authelia
-            lldap
             data-mounts
-            declarative-jellyfin.nixosModules.default
             hardware-nas
             home-assistant
-            dawarich
-            forgejo
             immich
-            llm
-            lyrion
-            paperless
-            scrobbler
-            scrutiny
             sftpgo
-            site-root
-            speedtest
-            storyteller
-            jellyfin
-            transmission
-            tandoor
-            trek
-            warracker
           ];
         };
       };
@@ -194,8 +152,9 @@
 
       deploy.nodes = (builtins.mapAttrs
         (name: _: {
-          hostname = with self.nixosConfigurations.${name}.config.site;
-            "${name}.${dns.host-domain}.${domain}";
+          # hostname = with self.nixosConfigurations.${name}.config.site;
+          #   "${name}.${dns.host-domain}.${domain}";
+          hostname  = "192.168.0.201";
           fastConnection = false;
           profiles.system = {
             sshUser = "admin";
