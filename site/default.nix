@@ -4,6 +4,7 @@ let
   assets-pkg = pkgs.callPackage ./assets.nix {
     primary = config.site.accent.primary;
     secondary = config.site.accent.secondary;
+    inherit (config.site) logo;
   };
 in {
   imports = [ ./network.nix ./secrets.nix ];
@@ -199,6 +200,26 @@ in {
         type = lib.types.str;
         default = "#9333EA";
         description = "Secondary accent color in hex format";
+      };
+    };
+    logo = {
+      main = lib.mkOption {
+        type = lib.types.path;
+        default = ./logo.svg;
+        defaultText = lib.literalMD "a plain one in the accent colours";
+        description = "The site's logo, an SVG, for its home page, status page and Forgejo";
+      };
+      monochrome = lib.mkOption {
+        type = lib.types.path;
+        default = config.site.logo.main;
+        defaultText = lib.literalExpression "config.site.logo.main";
+        description = "The logo for where one in colour would stand out, such as the sign-in page";
+      };
+      favicon = lib.mkOption {
+        type = lib.types.path;
+        default = config.site.logo.main;
+        defaultText = lib.literalExpression "config.site.logo.main";
+        description = "The logo drawn to be legible at 16 pixels";
       };
     };
     assets = lib.mkPackageOption { site-assets = assets-pkg; } "site-assets" { };

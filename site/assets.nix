@@ -1,4 +1,4 @@
-{ lib, pkgs, stdenvNoCC, primary, secondary }:
+{ lib, pkgs, stdenvNoCC, primary, secondary, logo }:
 
 # TODO: Investigate using <https://github.com/jtippet/IcoTools> for
 # smaller .ico files. See: <https://github.com/oxipng/oxipng/issues/440>.
@@ -49,6 +49,10 @@ in stdenvNoCC.mkDerivation {
       ${lib.concatMapStrings (path: "cp ${path} ${owner.name}/favicon.svg\n") owner.favicon}
     '') owners}
     chmod -R u+w .
+    cp ${logo.main} site-root/logo.svg
+    cp ${logo.monochrome} site-root/logo-bw.svg
+    cp ${logo.favicon} site-root/favicon.svg
+    chmod u+w site-root/*.svg
     ${theme-envs} bash ${build}
   '';
 

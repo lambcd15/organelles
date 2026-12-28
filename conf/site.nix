@@ -37,6 +37,16 @@
       ];
     };
   };
+  logo = {
+    main = ./logo.svg;
+    monochrome = ./logo-bw.svg;
+    favicon = ./favicon.svg;
+  };
+  home = {
+    tagline = "This is my personal general-purpose server, where I host various services, projects, and utilities.";
+    welcome = ./welcome.html;
+    text = ./index.txt;
+  };
   accent = {
     primary = "#239a58";
     secondary = "#67bc85";
@@ -76,6 +86,7 @@
           "doom"
         ];
       };
+      landing-page = ./forge.html;
       default-user-redirect = "tec";
       served-repositories = [
         {

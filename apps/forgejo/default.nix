@@ -4,6 +4,19 @@ let
   app = config.site.apps.forgejo;
   forgejo-user = "git";
   blog-domain = "blog.${config.site.domain}";
+  landing-page = pkgs.writeText "home.tmpl" ''
+    {{template "base/head" .}}
+    <div class="page-content home">
+      <div class="ui stackable middle very relaxed page grid">
+        <div class="sixteen wide center aligned centered column">
+          <div class="hero">
+            ${builtins.readFile app.landing-page}
+          </div>
+        </div>
+      </div>
+    </div>
+    {{template "base/footer" .}}
+  '';
   # theming
   catppuccinThemes = pkgs.fetchzip {
     url = "https://github.com/catppuccin/gitea/releases/download/v0.4.1/catppuccin-gitea.tar.gz";
@@ -218,9 +231,10 @@ in {
 
   users.users.caddy.extraGroups = [ forgejo-user ];
 
-  systemd.tmpfiles.rules = [
-    "L+ ${config.services.forgejo.stateDir}/custom/templates/home.tmpl - - - - ${./template-home.tmpl}"
-    "L+ ${config.services.forgejo.stateDir}/custom/public/assets/img/tree.svg - - - - ${config.site.assets}/site-root/logo.svg"
+  systemd.tmpfiles.rules = lib.optional (app.landing-page != null)
+    "L+ ${config.services.forgejo.stateDir}/custom/templates/home.tmpl - - - - ${landing-page}"
+  ++ [
+    "L+ ${config.services.forgejo.stateDir}/custom/public/assets/img/site-logo.svg - - - - ${config.site.assets}/site-root/logo.svg"
     "L+ ${config.services.forgejo.stateDir}/custom/public/assets/img/logo.svg - - - - ${config.site.assets}/forgejo/favicon.svg"
     "L+ ${config.services.forgejo.stateDir}/custom/public/assets/img/logo.png - - - - ${config.site.assets}/forgejo/favicon.png"
     "L+ ${config.services.forgejo.stateDir}/custom/public/assets/img/favicon.svg - - - - ${config.site.assets}/forgejo/favicon.svg"

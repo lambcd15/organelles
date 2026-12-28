@@ -196,7 +196,7 @@
         </svg>
         <div>
         <header>
-            <img src="logo.svg" alt="Tree" style="width: 5em; max-width: 20vw; max-height: 15vh; aspect-ratio: 1; display: block; margin: 0 auto;"/>
+            <img src="logo.svg" alt="" style="width: 5em; max-width: 20vw; max-height: 15vh; aspect-ratio: 1; display: block; margin: 0 auto;"/>
             <h1>Services <a href=".." style="float: right;" title="Return to Homepage">↩</a></h1>
             <p>An overview of potentially-useful services I'm running,
                (in no particular order) and instructions on how to start using them.</p>
@@ -204,7 +204,7 @@
         <section>
             {{- define "greyout" }}{{ if not . }}class="unavailable"{{ end }}{{ end}}
             {{- define "ask4access" }}{{ if not . -}}
-            <p style="background: #239a5844; text-align: center"><strong>Ask for access</strong></p>
+            <p style="background: ${ACCENT}44; text-align: center"><strong>Ask for access</strong></p>
             {{- end}}{{ end -}}
 $GUIDES
             <details id="backups" class="unavailable">
