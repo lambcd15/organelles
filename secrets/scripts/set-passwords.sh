@@ -35,7 +35,7 @@ history.\n' "$password_length"
 }
 
 function generate_password() {
-    nix_run 'nixpkgs#authelia' -- crypto rand \
+    quiet nix run 'nixpkgs#authelia' -- crypto rand \
         --length "$password_length" --characters "$password_chars" |
         sed -n 's/^Random Value: //p'
 }
@@ -77,7 +77,7 @@ function set_password() {
     value="$(choose_value "$path" "$generated")"
     # A non-interactive stdin makes agenix use `cp /dev/stdin` as its editor.
     printf '%s' "$value" |
-        (cd "$secrets_dir" && nix_run github:ryantm/agenix -- -e "$path") ||
+        (cd "$secrets_dir" && quiet nix run github:ryantm/agenix -- -e "$path") ||
         die "agenix failed to encrypt $path"
     printf '  %s %s\n' "$mark_wrote" "$path" >&2
 }

@@ -1,6 +1,8 @@
 { config, lib, pkgs, ... }:
 
 {
+  site.apps.beszel.secrets.token.units.beszel-agent = [ config.site.server.host ];
+
   services.beszel.agent = {
     enable = true;
     # The agent dials the hub over a WebSocket; its SSH listener is only a fallback

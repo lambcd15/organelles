@@ -40,7 +40,7 @@ function confirm() {
 # invoked once per app: it generates the pair together.
 function generate_credentials() {
     local output secret digest
-    output="$(nix_run 'nixpkgs#authelia' -- crypto hash generate pbkdf2 \
+    output="$(quiet nix run 'nixpkgs#authelia' -- crypto hash generate pbkdf2 \
                   --random --random.length 72 --random.charset rfc3986)" ||
         die "authelia failed to generate credentials"
     secret="$(sed -n 's/^Random Password: //p' <<<"$output")"
@@ -59,7 +59,7 @@ function make_oidc() {
     { IFS= read -r -d '' secret; IFS= read -r -d '' digest; } < <(generate_credentials)
     # The digest follows its secret, so a failed encryption leaves the old pair matched
     printf '%s' "$secret" |
-        (cd "$secrets_dir" && nix_run github:ryantm/agenix -- -e "$age_file") ||
+        (cd "$secrets_dir" && quiet nix run github:ryantm/agenix -- -e "$age_file") ||
         die "agenix failed to encrypt $age_file; $txt_file is unchanged"
     printf '  %s %s\n' "$mark_wrote" "$age_file"
     printf '%s\n' "$digest" > "$secrets_dir/$txt_file" ||
