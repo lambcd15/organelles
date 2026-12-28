@@ -149,16 +149,17 @@
         server = (setup.server or { }) // { host = name; };
         apps = setup.apps or { };
       };
-      # every declared secret has its file, unless optional, and every file a declaration
+      # every secret a host installs has its file, and every file a declaration
       secrets-declared = let
         inherit (nixpkgs) lib;
-        declared = self.nixosConfigurations.golgi.config.site.secret-files;
+        systems = lib.attrValues self.nixosConfigurations;
+        declared = (lib.head systems).config.site.secret-files;
+        installed = lib.unique (lib.concatMap (sys: map (secret: secret.file) (lib.attrValues sys.config.age.secrets)) systems);
         files = lib.concatMap (dir: map (file: "${dir}/${file}")
           (lib.filter (lib.hasSuffix ".age") (builtins.attrNames (builtins.readDir (./secrets + "/${dir}")))))
           [ "keys" "credentials" "passwords" "oidc" ];
-        problems = map (path: "secrets/${path}: declared, but there is no such file")
-            (lib.filter (path: !declared.${path}.optional && !builtins.pathExists (./secrets + "/${path}"))
-              (builtins.attrNames declared))
+        problems = map (file: "${lib.removePrefix "${self}/" (toString file)}: declared, but there is no such file")
+            (lib.filter (file: !builtins.pathExists file) installed)
           ++ map (path: "secrets/${path}: no site.nix declares it") (lib.filter (path: !(declared ? ${path})) files);
       in nixpkgs.legacyPackages.x86_64-linux.runCommand "secrets-declared" { } (if problems == [ ] then "touch $out" else ''
         printf '%s\n' ${lib.escapeShellArgs problems} >&2
