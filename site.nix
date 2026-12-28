@@ -1,7 +1,8 @@
 # Everything particular to this site; the apps and modules stay generic
 {
-  hosts = [ "spirfire" ];
+  hosts = [ "spitfire" ];
   domain = "tail7a4362.ts.net";
+  dns.provider = "tailscale";
   # mail's records are apps/mail/stalwart.nix's
   server.admin = {
     hashedPassword = "!";
