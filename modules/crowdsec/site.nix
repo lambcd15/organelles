@@ -7,6 +7,6 @@ in {
     crowdsec-api = local 8057 "crowdsec" [ "crowdsec-firewall-bouncer" "crowdsec-firewall-bouncer-register" ];
   };
   config.site.secrets = {
-    crowdsec-enroll-key = { kind = "credential"; description = "CrowdSec console enrolment key"; };
+    crowdsec-enroll-key = { kind = "credential"; description = "CrowdSec console enrolment key"; inherit (config.site.ports.crowdsec-api) hosts; };
   };
 }

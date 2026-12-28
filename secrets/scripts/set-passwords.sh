@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Set the passwords secrets.nix declares but the directory lacks.
+# Set the passwords the hosts use but the directory lacks.
 #
 # Unlike the credentials, these are ours to choose, so each is offered a random
 # value first — accept it, or type one where you need to know it (an admin login
@@ -22,8 +22,8 @@ readonly password_chars='abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ012
 function usage() {
     printf '\e[1mUsage:\e[0m set-passwords.sh [\e[36m--list\e[0m] [\e[36m--random\e[0m] [\e[36mNAME\e[0m...]
 
-Set each password secrets.nix declares that does not yet exist, and encrypt it
-to the recipients declared there. Existing files are left untouched.
+Set each password a host uses that does not yet exist, and encrypt it to the
+recipients secrets.nix declares. Existing files are left untouched.
 
   \e[36mNAME\e[0m       set only these, by path or basename (\e[36mlldap-admin-password\e[0m)
   \e[36m--random\e[0m   take the generated value for every one, without asking
@@ -36,13 +36,9 @@ history.\n' "$password_length"
 }
 
 function generate_password() {
-    nix_run 'nixpkgs#authelia' -- crypto rand \
+    quiet nix run 'nixpkgs#authelia' -- crypto rand \
         --length "$password_length" --characters "$password_chars" |
         sed -n 's/^Random Value: //p'
-}
-
-function declared_passwords() {
-    declared_secrets | grep '^passwords/'
 }
 
 function list_passwords() {
@@ -53,7 +49,7 @@ function list_passwords() {
         else
             printf '  %s %s\n' "$mark_absent" "$(basename "$path")"
         fi
-    done < <(declared_passwords)
+    done < <(used_secrets '^passwords/')
 }
 
 # The value to store: the generated one unless something is typed. Prompting on
@@ -78,7 +74,7 @@ function set_password() {
     value="$(choose_value "$path" "$generated")"
     # A non-interactive stdin makes agenix use `cp /dev/stdin` as its editor.
     printf '%s' "$value" |
-        (cd "$secrets_dir" && nix_run github:ryantm/agenix -- -e "$path") ||
+        (cd "$secrets_dir" && quiet nix run github:ryantm/agenix -- -e "$path") ||
         die "agenix failed to encrypt $path"
     printf '  %s %s\n' "$mark_wrote" "$path" >&2
 }
@@ -88,7 +84,7 @@ args=()
 while (($#)); do
     case "$1" in
         --help) usage; exit 0 ;;
-        --list) list_passwords; exit 0 ;;
+        --list) load_used_secrets; list_passwords; exit 0 ;;
         --random) use_random=true; shift ;;
         --*) die "unknown option '$1'" ;;
         *) args+=("$1"); shift ;;
@@ -98,6 +94,7 @@ set -- "${args[@]+"${args[@]}"}"
 
 [ -f "$rules" ] || die "no secrets.nix at $rules"
 read_recipients
+load_used_secrets
 
 descriptions="$(secret_descriptions)"
 declare -A secret_help=()
@@ -111,7 +108,7 @@ done <<<"$descriptions"
 wanted=()
 if [ $# -gt 0 ]; then
     for name in "$@"; do
-        match="$(declared_passwords | grep -E "(^|/)${name%.age}\.age$" || true)"
+        match="$(declared_secrets | grep '^passwords/' | grep -E "(^|/)${name%.age}\.age$" || true)"
         [ -n "$match" ] || die "no password named '$name' in $rules"
         [ -e "$secrets_dir/$match" ] && die "$match already exists; delete it to replace"
         wanted+=("$match")
@@ -119,7 +116,7 @@ if [ $# -gt 0 ]; then
 else
     while IFS= read -r path; do
         [ -e "$secrets_dir/$path" ] || wanted+=("$path")
-    done < <(declared_passwords)
+    done < <(used_secrets '^passwords/')
 fi
 
 if [ ${#wanted[@]} -eq 0 ]; then

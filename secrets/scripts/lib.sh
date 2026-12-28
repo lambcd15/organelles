@@ -8,6 +8,9 @@
 
 readonly secrets_pid=$$
 readonly recipients_file="$(dirname "$rules")/recipients.nix"
+# agenix deprecates finding a file of this name by itself
+export AGENIX_RULES
+AGENIX_RULES="$(realpath "$rules")"
 readonly manifest="$(dirname "$rules")/../site/manifest.nix"
 
 declare -a recipients=() # the admin, then each host
@@ -27,13 +30,13 @@ function die() {
     exit 1
 }
 
-# `nix run`, less the warnings it emits about the invoking environment rather
-# than about the run itself: an unset locale, and nix.conf settings this
-# version does not know. Anything else on stderr is passed through.
-function nix_run() {
+# Runs a command, less the warnings Nix emits about the invoking environment rather
+# than about the run itself: an unset locale, and nix.conf settings and
+# features this version does not know. Anything else on stderr is passed through.
+function quiet() {
     local status
-    { nix run "$@" 2>&1 1>&3 |
-        grep -vE 'setlocale: LC_ALL|^warning: unknown setting' >&2
+    { "$@" 2>&1 1>&3 |
+        grep -vE 'setlocale: LC_ALL|^warning: unknown (setting|experimental feature)' >&2
       status=${PIPESTATUS[0]}
     } 3>&1
     return "$status"
@@ -41,25 +44,41 @@ function nix_run() {
 
 # Every `<path>.age` the declarations name, sorted.
 function declared_secrets() {
-    nix-instantiate --eval --strict --json -E "builtins.attrNames (import $(realpath "$rules"))" |
+    quiet nix-instantiate --eval --strict --json -E "builtins.attrNames (import $(realpath "$rules"))" |
         jq -r '.[]'
 }
 
-# `<name>:<generator>` for every declared key the scripts generate.
+# Sets SECRETS_IN_USE to the declared secrets some host uses, a line each. Exported, as
+# make.sh's scripts all want it and evaluating the flake is slow.
+function load_used_secrets() {
+    [ -z "${SECRETS_IN_USE-}" ] || return 0
+    SECRETS_IN_USE="$(quiet nix eval --raw --accept-flake-config \
+        "$(realpath "$(dirname "$rules")/..")#nixosConfigurations" --apply \
+        'systems: builtins.concatStringsSep "\n" (builtins.head (builtins.attrValues systems)).config.site.secrets-in-use' | sort)" ||
+        die "could not evaluate the flake for the secrets its hosts use; it only sees files git tracks, so git add any new ones"
+    export SECRETS_IN_USE
+}
+
+# Those of SECRETS_IN_USE whose path matches a pattern, which may be none.
+function used_secrets() {
+    grep "$1" <<<"$SECRETS_IN_USE" || true
+}
+
+# `<name>:<generator>` for every key in use that the scripts generate.
 function generated_keys() {
-    nix-instantiate --eval --strict --json -E "
-      let inherit (import $(realpath "$manifest")) site; in
-      builtins.filter (s: s != null) (builtins.attrValues (builtins.mapAttrs (path: secret:
-        if secret.kind == \"key\" && secret.generate != null
-        then builtins.replaceStrings [ \"keys/\" \".age\" ] [ \"\" \"\" ] path + \":\" + secret.generate
-        else null)
-        site.secret-files))" | jq -r '.[]'
+    quiet nix-instantiate --eval --strict --json -E "
+      builtins.mapAttrs (_: secret: if secret.kind == \"key\" then secret.generate else null)
+        (import $(realpath "$manifest")).site.secret-files" |
+        jq -r --arg used "$SECRETS_IN_USE" '
+            ($used | split("\n")) as $used | to_entries[]
+            | select(.value != null and IN(.key; $used[]))
+            | "\(.key | ltrimstr("keys/") | rtrimstr(".age")):\(.value)"'
 }
 
 # `<path>\t<description>` for every secret that gives one. Evaluated rather than
 # parsed: the rules are Nix, and agenix ignores the attribute either way.
 function secret_descriptions() {
-    nix eval --raw --impure --expr "
+    quiet nix eval --raw --impure --expr "
       let rules = import (/. + \"$(realpath "$rules")\");
       in builtins.concatStringsSep \"\n\" (builtins.filter (s: s != \"\")
         (builtins.attrValues (builtins.mapAttrs

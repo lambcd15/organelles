@@ -51,14 +51,14 @@ function init_node() {
     fi
     echo "$node:"
     local private public
-    private="$(nix_run 'nixpkgs#wireguard-tools' -- genkey)" ||
+    private="$(quiet nix run 'nixpkgs#wireguard-tools' -- genkey)" ||
         die "could not generate a private key for $node"
-    public="$(printf '%s' "$private" | nix_run 'nixpkgs#wireguard-tools' -- pubkey)" ||
+    public="$(printf '%s' "$private" | quiet nix run 'nixpkgs#wireguard-tools' -- pubkey)" ||
         die "could not derive the public key for $node"
     register_secret "$age_file"
     # A non-interactive stdin makes agenix use `cp /dev/stdin` as its editor.
     printf '%s' "$private" |
-        (cd "$secrets_dir" && nix_run github:ryantm/agenix -- -e "$age_file") ||
+        (cd "$secrets_dir" && quiet nix run github:ryantm/agenix -- -e "$age_file") ||
         die "agenix failed to encrypt $age_file"
     printf '  %s %s\n' "$mark_wrote" "$age_file"
     printf '%s\n' "$public" > "$pub_file" || die "could not write $pub_file"
