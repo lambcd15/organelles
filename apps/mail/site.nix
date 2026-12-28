@@ -5,6 +5,8 @@ let
   # Lowercase and quote-free, so values drop straight into Stalwart's and Authelia's expressions
   login = types.strMatching "[a-z0-9][a-z0-9_-]*";
   capacities = description: mkOption { type = types.attrsOf types.ints.positive; inherit description; };
+  # Without domains there is no mail server, only modules/mail-relay.nix
+  hosted = config.site.mail.domains != { };
   # Blobs spill to an overflow cluster through a gateway, which is then the primary's client in Stalwart's stead
   spills = config.site.mail.storage.overflow != { };
   blob-client = if spills then "s3-overflow" else "stalwart";
@@ -98,19 +100,19 @@ in {
         exposure = if lib.length (cluster-hosts cluster) > 1 then "mesh" else "local";
         clients = setup cluster // { garage = cluster-hosts cluster; };
       };
-    in lib.mapAttrs (_: port: { inherit port; exposure = "public"; })
-      { smtp = 25; submissions = 465; submission = 587; imaps = 993; sieve = 4190; }
-    // {
-      bulwark = { port = 3480; unit = "bulwark"; clients = [ "caddy" ]; };
-      submission-mesh = { port = 10588; exposure = "mesh"; clients.caddy = config.site.hosts; };
+      public = lib.mapAttrs (_: port: { inherit port; exposure = "public"; });
+    in {
       submission-local = {
         port = 10587;
-        unit = "caddy";
+        unit = if hosted then "caddy" else "mail-relay";
         hosts = config.site.hosts;
         clients = lib.zipAttrsWith (_: hosts: lib.unique (lib.concatLists hosts))
           (lib.mapAttrsToList (_: app: lib.genAttrs app.mail.units (_: app.hosts))
             (lib.filterAttrs (_: app: app.mail != null && app.mail.sender != null) config.site.apps));
       };
+    } // lib.optionalAttrs hosted (public { smtp = 25; submissions = 465; submission = 587; imaps = 993; sieve = 4190; } // {
+      bulwark = { port = 3480; unit = "bulwark"; clients = [ "caddy" ]; };
+      submission-mesh = { port = 10588; exposure = "mesh"; clients.caddy = config.site.hosts; };
       stalwart-recovery.port = 8461;
       garage-primary-s3 = s3 "primary" 3900;
       garage-primary-rpc = rpc "primary" 3901;
@@ -119,7 +121,7 @@ in {
       s3-gateway-status = { port = 3921; unit = "s3-overflow"; clients = [ "gatus-aggregator-report" ]; };
       garage-overflow-s3 = s3 "overflow" 3910;
       garage-overflow-rpc = rpc "overflow" 3911;
-    };
+    });
     health = {
       path = "/healthz/ready";
       ports = [ { listener = "smtp"; } { listener = "imaps"; tls = true; } ];
@@ -136,7 +138,7 @@ in {
         requested_audience_mode = "implicit";
         access_token_signed_response_alg = "RS256";
       } // settings;
-    in {
+    in lib.optionalAttrs hosted {
       ${oidc.bulwark-client} = {
         redirects = map (locale: "${locale}/auth/callback") bulwark-locales;
         secret.units = [ "bulwark" ];
@@ -167,18 +169,21 @@ in {
     secrets = let
       stalwart.stalwart = config.site.databases.hosts;
       blobs.${blob-client} = config.site.databases.hosts;
-    in lib.mapAttrs (name: secret: secret // { file-name = name; }) ({
+      inherit (config.site.mail) addressing storage;
+      clusters = lib.filterAttrs (_: capacity: capacity != { }) { inherit (storage) primary overflow; };
+      meshed = lib.filterAttrs (_: capacity: lib.length (lib.attrNames capacity) > 1) clusters;
+    in lib.mapAttrs (name: secret: secret // { file-name = name; }) (lib.optionalAttrs (config.site.mail.relay != null) {
+      stalwart-relay = {
+        kind = "credential";
+        description = "The password at the mail relay, ${config.site.mail.relay.host}";
+        units = if hosted then stalwart else { mail-relay = config.site.hosts; };
+      };
+    } // lib.optionalAttrs hosted ({
       bulwark-session = { kind = "key"; generate = "rand"; units = [ "bulwark" ]; };
       meilisearch-stalwart = { kind = "key"; generate = "meilisearch"; units = stalwart; };
     } // lib.optionalAttrs spills {
       s3-overflow-client = { kind = "key"; generate = "s3-key"; units = stalwart // blobs; };
-    } // lib.optionalAttrs (config.site.mail.relay != null) {
-      stalwart-relay = { kind = "credential"; description = "Stalwart's password at its relay, ${config.site.mail.relay.host}"; units = stalwart; };
-    } // (let
-      inherit (config.site.mail) addressing storage;
-      clusters = lib.filterAttrs (_: capacity: capacity != { }) { inherit (storage) primary overflow; };
-      meshed = lib.filterAttrs (_: capacity: lib.length (lib.attrNames capacity) > 1) clusters;
-    in lib.listToAttrs (
+    } // lib.listToAttrs (
       map (domain: lib.nameValuePair "dkim-${domain.name}" { kind = "key"; generate = "dkim"; units = stalwart; })
         (lib.filter (domain: domain.signs) addressing.domains)
       ++ lib.mapAttrsToList (cluster: _: lib.nameValuePair "garage-mail-${cluster}" {
@@ -197,7 +202,7 @@ in {
       type = types.attrsOf (types.submodule domain);
       default = { };
       example = { "example.org" = { users = [ "alice" ]; catch-all = "alice"; }; };
-      description = "The domains Stalwart hosts, by name, and who has mail there";
+      description = "The domains Stalwart hosts, by name, and who has mail there; a site without any leaves the mail app out";
     };
     admins = mkOption {
       type = types.listOf login;
@@ -261,12 +266,21 @@ in {
           };
           username = mkOption {
             type = types.str;
-            description = "The user Stalwart authenticates to the relay as";
+            description = "Who the relay is signed in to as";
           };
           spf = mkOption {
             type = types.str;
             example = "include:spf.smtp2go.com";
-            description = "The SPF mechanism that authorises the relay to send for the domain";
+            description = "The SPF mechanism that authorises the relay to send for the domain, published with a mail server";
+          };
+          from = mkOption {
+            type = types.nullOr types.str;
+            default = null;
+            example = "alice@example.com";
+            description = ''
+              The one address the relay lets its user send as, which then
+              replaces each app's own; for a site without a mail server.
+            '';
           };
           records = mkOption {
             inherit (options.site.dns.records) type;
@@ -279,7 +293,8 @@ in {
       default = null;
       description = ''
         The smarthost all outbound mail goes through, or null to deliver
-        directly. Its password is secrets/credentials/stalwart-relay.age.
+        directly. Without `domains`, apps' mail goes straight to it, or
+        nowhere if this is null. Its password is secrets/credentials/stalwart-relay.age.
       '';
     };
     connections = mkOption {
@@ -343,7 +358,7 @@ in {
       };
     };
   };
-  config.site = let hosts = config.site.databases.hosts; in {
+  config.site = let hosts = config.site.databases.hosts; in lib.mkIf hosted {
     databases = lib.mkMerge [
       { postgres.stalwart.units.stalwart = hosts; }
       # Stalwarts on several hosts share their in-memory state, and their gateways locks and heat

@@ -42,7 +42,7 @@ let
     '';
   };
 in {
-  config = lib.mkIf (config.site.server.host == host) {
+  config = lib.mkIf (config.site.server.host == host && keys != { }) {
     services.meilisearch = {
       enable = true;
       listenAddress = "[${config.site.mesh.addresses.${host}}]";

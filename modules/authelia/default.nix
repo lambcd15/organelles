@@ -7,6 +7,7 @@ let
   inherit (config.site) databases ports;
   inherit (config.site.ha) voters;
   this-host = config.site.server.host;
+  sends-mail = config.site.mail.domains != { } || config.site.mail.relay != null;
   sentinels = map (host: { host = "${host}.internal"; port = ports.ha-sentinel.port; })
     (lib.optional (lib.elem this-host voters) this-host ++ lib.remove this-host voters);
   # this host's own instance by socket, where it runs one, then the rest
@@ -119,11 +120,13 @@ in {
       };
       # Stalwart waits on Authelia
       notifier.disable_startup_check = true;
-      notifier.smtp = let mail = config.site.mail.connections.authelia; in {
+      # Neither mail server nor relay: the operator reads its codes here
+      notifier.filesystem = lib.mkIf (!sends-mail) { filename = "/var/lib/authelia-main/notifications.txt"; };
+      notifier.smtp = let mail = config.site.mail.connections.authelia; in lib.mkIf sends-mail {
         address = "smtp://${mail.host}:${toString mail.port}";
         sender = "${config.site.domain} authentication <${mail.from}>";
         subject = "{title}";
-        # over loopback to the local Stalwart's door
+        # over loopback
         disable_require_tls = true;
         disable_starttls = true;
       };

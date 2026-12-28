@@ -31,6 +31,7 @@
         dns-pooler
         high-availability
         mail
+        mail-relay
         meilisearch
         site-config
         status
