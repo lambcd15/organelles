@@ -11,6 +11,11 @@ rec {
   groups-of = app: [ app.groups.primary ] ++ app.groups.extra
     ++ lib.optional (app.groups.admin != null) app.groups.admin;
   secrets-dir = secrets;
+  # agenix's rules for a site's declared secrets: each is encrypted to the admin and its recipients
+  agenix-rules = site: let recipients = import (secrets-dir + "/recipients.nix"); in lib.mapAttrs (_: secret: {
+    publicKeys = [ recipients.admin ]
+      ++ map (host: recipients.hosts.${host}) (if secret.recipients == null then site.hosts else secret.recipients);
+  }) site.secret-files;
   # Every app and module by name, the site's own replacing any here of the same name
   modules-by-name = lib.mergeAttrsList (map (root:
     lib.mapAttrs' (entry: _: lib.nameValuePair (lib.removeSuffix ".nix" entry) (root + "/${entry}")) (builtins.readDir root))

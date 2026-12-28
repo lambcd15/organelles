@@ -18,6 +18,6 @@ let
     } ] ++ site-lib.site-modules;
   };
 in {
-  inherit lib;
+  inherit site-lib;
   inherit (evaluated.config) site;
 }

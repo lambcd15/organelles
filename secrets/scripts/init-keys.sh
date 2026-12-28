@@ -8,21 +8,17 @@
 
 set -euo pipefail
 
-secrets_dir="$(dirname "$(dirname "$(realpath "$0")")")"
-keys_dir="$secrets_dir/keys"
-rules="$secrets_dir/secrets.nix"
 tool_name="init-keys"
 # shellcheck source=lib.sh
-. "$secrets_dir/scripts/lib.sh"
+. "$(dirname "$(realpath "$0")")/lib.sh"
 
-load_used_secrets
 declared_keys="$(generated_keys)"
 # a meilisearch key derives from meilisearch-master, so comes after every other key
 mapfile -t service_keys < <(awk -F: 'NF && $2 != "wireguard" { print ($2 == "meilisearch"), $0 }' <<<"$declared_keys" |
     sort | cut -d' ' -f2-)
 
 function usage() {
-    printf '\e[1mUsage:\e[0m init-keys.sh [\e[36m--list\e[0m]
+    printf '\e[1mUsage:\e[0m secrets keys [\e[36m--list\e[0m]
 
 Generate any key in secrets/keys/ that a host uses and does not yet exist; each is
 declared in the site.nix of what uses it (site.secrets). Existing keys are left
@@ -36,7 +32,7 @@ for most of these, rotation makes existing data unreadable.\n'
 }
 
 function generate_rand() {
-    quiet nix run 'nixpkgs#authelia' -- crypto rand --length 64 --charset alphanumeric |
+    authelia crypto rand --length 64 --charset alphanumeric |
         sed -n 's/^Random Value: //p'
 }
 
@@ -45,7 +41,7 @@ function generate_rsa() (
     dir="$(mktemp -d)"
     trap 'rm -rf "$dir"' EXIT
     # Authelia derives the public half, so only private.pem is kept.
-    quiet nix run 'nixpkgs#authelia' -- crypto pair rsa generate --directory "$dir" >/dev/null ||
+    authelia crypto pair rsa generate --directory "$dir" >/dev/null ||
         die "authelia failed to generate an RSA keypair"
     [ -s "$dir/private.pem" ] || die "authelia wrote no private.pem"
     cat "$dir/private.pem"
@@ -56,10 +52,10 @@ function generate_rsa() (
 # committed beside it for garage.nix to read at evaluation time.
 function generate_garage_node() {
     local name="$1" der public
-    der="$(quiet nix run 'nixpkgs#openssl' -- genpkey -algorithm ed25519 -outform DER | base64 -w0)" ||
+    der="$(openssl genpkey -algorithm ed25519 -outform DER | base64 -w0)" ||
         die "openssl failed to generate an ed25519 key for $name"
     public="$(base64 -d <<<"$der" |
-        quiet nix run 'nixpkgs#openssl' -- pkey -inform DER -pubout -outform DER | tail -c 32 | base64 -w0)" ||
+        openssl pkey -inform DER -pubout -outform DER | tail -c 32 | base64 -w0)" ||
         die "openssl failed to derive the public key for $name"
     { base64 -d <<<"$public" | od -An -tx1 -v | tr -d ' \n'; echo; } >"$keys_dir/$name.pub" ||
         die "could not write $keys_dir/$name.pub"
@@ -70,9 +66,9 @@ function generate_garage_node() {
 # for <selector>._domainkey is committed beside it for the DNS statics.
 function generate_dkim() {
     local name="$1" pem public
-    pem="$(quiet nix run 'nixpkgs#openssl' -- genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048)" ||
+    pem="$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048)" ||
         die "openssl failed to generate an RSA key for $name"
-    public="$(quiet nix run 'nixpkgs#openssl' -- pkey -pubout -outform DER <<<"$pem" | base64 -w0)" ||
+    public="$(openssl pkey -pubout -outform DER <<<"$pem" | base64 -w0)" ||
         die "openssl failed to derive the public key for $name"
     printf 'v=DKIM1; k=rsa; p=%s\n' "$public" >"$keys_dir/$name.txt" ||
         die "could not write $keys_dir/$name.txt"
@@ -83,9 +79,9 @@ function generate_dkim() {
 # evaluation time. Garage takes IDs of GK and 24 hex digits.
 function generate_s3_key() {
     local name="$1" id
-    id="GK$(quiet nix run 'nixpkgs#openssl' -- rand -hex 12)" || die "openssl failed to draw an ID for $name"
+    id="GK$(openssl rand -hex 12)" || die "openssl failed to draw an ID for $name"
     echo "$id" >"$keys_dir/$name.id" || die "could not write $keys_dir/$name.id"
-    quiet nix run 'nixpkgs#openssl' -- rand -hex 32 | tr -d '\n'
+    openssl rand -hex 32 | tr -d '\n'
 }
 
 # Meilisearch makes a key the HMAC of its uid under the master key, so a scoped
@@ -93,12 +89,12 @@ function generate_s3_key() {
 # beside it for meilisearch.nix to read at evaluation time.
 function generate_meilisearch() {
     local name="$1" master uid
-    master="$(cd "$secrets_dir" && quiet nix run github:ryantm/agenix -- -d keys/meilisearch-master.age)" ||
+    master="$(site_agenix -d keys/meilisearch-master.age)" ||
         die "agenix failed to decrypt keys/meilisearch-master.age, from which $name derives;" \
             "create it first"
     uid="$(cat /proc/sys/kernel/random/uuid)"
     echo "$uid" >"$keys_dir/$name.uid" || die "could not write $keys_dir/$name.uid"
-    printf '%s' "$uid" | quiet nix run 'nixpkgs#openssl' -- dgst -sha256 -hmac "$master" -r | cut -d' ' -f1 | tr -d '\n'
+    printf '%s' "$uid" | openssl dgst -sha256 -hmac "$master" -r | cut -d' ' -f1 | tr -d '\n'
 }
 
 function generate() {
@@ -108,7 +104,7 @@ function generate() {
             value="$(generate_rand)"
             [ -n "$value" ] || die "could not parse authelia's random value"
             printf '%s' "$value" ;;
-        hex) quiet nix run 'nixpkgs#openssl' -- rand -hex 32 | tr -d '\n' ;;
+        hex) openssl rand -hex 32 | tr -d '\n' ;;
         garage-node) generate_garage_node "$name" ;;
         dkim) generate_dkim "$name" ;;
         meilisearch) generate_meilisearch "$name" ;;
@@ -137,13 +133,9 @@ function init_key() {
         return 1
     fi
     echo "$name:"
-    register_secret "$age_file"
     # generated before agenix runs, which would encrypt an empty stdin; the x keeps trailing newlines
     value="$(generate "$kind" "$name" && printf x)" || die "could not generate $age_file"
-    # A non-interactive stdin makes agenix use `cp /dev/stdin` as its editor.
-    printf '%s' "${value%x}" |
-        (cd "$secrets_dir" && quiet nix run github:ryantm/agenix -- -e "$age_file") ||
-        die "agenix failed to encrypt $age_file"
+    printf '%s' "${value%x}" | encrypt_secret "$age_file" || exit 1
     printf '  %s %s\n' "$mark_wrote" "$age_file"
     return 0
 }
@@ -155,8 +147,6 @@ case "${1-}" in
     *) die "unknown option '$1'" ;;
 esac
 
-[ -f "$rules" ] || die "no secrets.nix at $rules"
-read_recipients
 mkdir -p "$keys_dir"
 
 created=0

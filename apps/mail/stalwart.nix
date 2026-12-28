@@ -23,7 +23,7 @@ let
   dkim-record = name:
     let record = site-lib.secrets-dir + "/keys/dkim-${name}.txt";
     in if builtins.pathExists record then lib.removeSuffix "\n" (builtins.readFile record)
-       else throw "mail: no DKIM key for ${name}; add dkim-${name}:dkim to secrets/scripts/init-keys.sh and run it";
+       else throw "mail: no DKIM key for ${name}; make one with `nix run .#secrets -- keys`";
   credential = secret: secret.credentials.stalwart;
   file = secret: { "@type" = "File"; filePath = credential secret; };
   auth-domain = lib.removePrefix "https://" oidc.issuer;

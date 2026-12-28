@@ -56,7 +56,7 @@ let
     key="$CREDENTIALS_DIRECTORY/garage-node-${this-host}"
     public=$(base64 -d "$key" | tail -c 32 | od -An -tx1 -v | tr -d ' \n')
     if [ "$public" != ${node-id this-host} ]; then
-      echo "garage: keys/garage-node-${this-host}.age does not hold the key keys/garage-node-${this-host}.pub names; regenerate both with init-keys.sh" >&2
+      echo "garage: keys/garage-node-${this-host}.age does not hold the key keys/garage-node-${this-host}.pub names; regenerate both with nix run .#secrets -- keys" >&2
       exit 1
     fi
     umask 077

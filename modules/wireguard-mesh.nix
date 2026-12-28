@@ -27,7 +27,7 @@ in
   assertions = [
     { assertion = unkeyed == [ ];
       message = "wireguard-mesh: no key for ${lib.concatStringsSep ", " unkeyed}; "
-                + "run `./secrets/make.sh wireguard`, then `git add secrets/keys`";
+                + "run `nix run .#secrets -- wireguard`, then `git add secrets/keys`";
     }
     (let collided = lib.filter
            (name: lib.any (other: other != name && address other == address name) hosts)

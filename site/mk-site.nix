@@ -140,6 +140,15 @@ in flake-utils-plus.lib.mkFlake {
         inputs.deploy-rs.packages.${system}.default
       ];
     };
+    apps.secrets = {
+      type = "app";
+      program = "${import ./secrets-tool.nix {
+        inherit site-lib;
+        pkgs = channels.nixpkgs;
+        agenix = agenix.packages.${channels.nixpkgs.stdenv.hostPlatform.system}.default;
+        inherit ((builtins.head (builtins.attrValues self.nixosConfigurations)).config) site;
+      }}/bin/secrets";
+    };
   });
 
   checks = builtins.mapAttrs (system: deployLib: deployLib.deployChecks self.deploy

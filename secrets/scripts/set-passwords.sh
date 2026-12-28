@@ -8,11 +8,9 @@
 
 set -euo pipefail
 
-secrets_dir="$(dirname "$(dirname "$(realpath "$0")")")"
-rules="$secrets_dir/secrets.nix"
 tool_name="set-passwords"
 # shellcheck source=lib.sh
-. "$secrets_dir/scripts/lib.sh"
+. "$(dirname "$(realpath "$0")")/lib.sh"
 
 readonly password_length=16
 # Symbols a shell, URL or YAML will not reinterpret: no quotes, backslash,
@@ -20,10 +18,10 @@ readonly password_length=16
 readonly password_chars='abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!#%*+,-.:=?@^_~'
 
 function usage() {
-    printf '\e[1mUsage:\e[0m set-passwords.sh [\e[36m--list\e[0m] [\e[36m--random\e[0m] [\e[36mNAME\e[0m...]
+    printf '\e[1mUsage:\e[0m secrets passwords [\e[36m--list\e[0m] [\e[36m--random\e[0m] [\e[36mNAME\e[0m...]
 
 Set each password a host uses that does not yet exist, and encrypt it to the
-recipients secrets.nix declares. Existing files are left untouched.
+recipients it is declared for. Existing files are left untouched.
 
   \e[36mNAME\e[0m       set only these, by path or basename (\e[36mlldap-admin-password\e[0m)
   \e[36m--random\e[0m   take the generated value for every one, without asking
@@ -36,7 +34,7 @@ history.\n' "$password_length"
 }
 
 function generate_password() {
-    quiet nix run 'nixpkgs#authelia' -- crypto rand \
+    authelia crypto rand \
         --length "$password_length" --characters "$password_chars" |
         sed -n 's/^Random Value: //p'
 }
@@ -55,9 +53,10 @@ function list_passwords() {
 # The value to store: the generated one unless something is typed. Prompting on
 # stderr keeps stdout to the password alone.
 function choose_value() {
-    local path="$1" generated="$2" typed
+    local path="$1" generated="$2" help typed
+    help="$(secret_description "$path")"
     printf '\n\e[1m%s\e[0m\n' "$path" >&2
-    [ -n "${secret_help[$path]-}" ] && printf '  %s\n' "${secret_help[$path]-}" >&2
+    [ -n "$help" ] && printf '  %s\n' "$help" >&2
     if [ "$use_random" = true ]; then
         printf '%s' "$generated"
         return
@@ -72,10 +71,7 @@ function set_password() {
     generated="$(generate_password)" ||
         die "could not generate a password for $path"
     value="$(choose_value "$path" "$generated")"
-    # A non-interactive stdin makes agenix use `cp /dev/stdin` as its editor.
-    printf '%s' "$value" |
-        (cd "$secrets_dir" && quiet nix run github:ryantm/agenix -- -e "$path") ||
-        die "agenix failed to encrypt $path"
+    printf '%s' "$value" | encrypt_secret "$path" || exit 1
     printf '  %s %s\n' "$mark_wrote" "$path" >&2
 }
 
@@ -84,7 +80,7 @@ args=()
 while (($#)); do
     case "$1" in
         --help) usage; exit 0 ;;
-        --list) load_used_secrets; list_passwords; exit 0 ;;
+        --list) list_passwords; exit 0 ;;
         --random) use_random=true; shift ;;
         --*) die "unknown option '$1'" ;;
         *) args+=("$1"); shift ;;
@@ -92,24 +88,14 @@ while (($#)); do
 done
 set -- "${args[@]+"${args[@]}"}"
 
-[ -f "$rules" ] || die "no secrets.nix at $rules"
-read_recipients
-load_used_secrets
 
-descriptions="$(secret_descriptions)"
-declare -A secret_help=()
-while IFS=$'\t' read -r path help; do
-    [ -n "$path" ] && secret_help["$path"]="$help"
-done <<<"$descriptions"
-[ -n "$(local_binding)" ] ||
-    printf '%s: warning: no ~/.ssh/id_*.pub is a recipient in recipients.nix; you will not be able to decrypt these secrets\n' \
-           "$tool_name" >&2
+warn_undecryptable
 
 wanted=()
 if [ $# -gt 0 ]; then
     for name in "$@"; do
-        match="$(declared_secrets | grep '^passwords/' | grep -E "(^|/)${name%.age}\.age$" || true)"
-        [ -n "$match" ] || die "no password named '$name' in $rules"
+        match="$(declared_secrets '^passwords/' | grep -E "(^|/)${name%.age}\.age$" || true)"
+        [ -n "$match" ] || die "no password named '$name' is declared"
         [ -e "$secrets_dir/$match" ] && die "$match already exists; delete it to replace"
         wanted+=("$match")
     done

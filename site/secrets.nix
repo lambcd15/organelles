@@ -49,7 +49,7 @@ in {
       description = ''
         The paths in `secret-files` that a running app or some host uses, with
         those installed nowhere, as entered in the app by hand, and optional
-        ones without a file: what the scripts under secrets/ offer to make.
+        ones without a file: what `nix run .#secrets` offers to make.
         Known only in the flake's final evaluation, which says where apps run.
       '';
     };

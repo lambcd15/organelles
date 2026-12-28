@@ -8,15 +8,14 @@
 
 set -euo pipefail
 
-secrets_dir="$(dirname "$(dirname "$(realpath "$0")")")"
-keys_dir="$secrets_dir/keys"
-rules="$secrets_dir/secrets.nix"
 tool_name="init-wireguard"
 # shellcheck source=lib.sh
-. "$secrets_dir/scripts/lib.sh"
+. "$(dirname "$(realpath "$0")")/lib.sh"
+
+mapfile -t nodes < <(generated_keys | sed -n 's/^wg-\(.*\):wireguard$/\1/p')
 
 function usage() {
-    printf '\e[1mUsage:\e[0m init-wireguard.sh [\e[36m--list\e[0m]
+    printf '\e[1mUsage:\e[0m secrets wireguard [\e[36m--list\e[0m]
 
 Generate a WireGuard keypair for any node that does not yet have one; each is
 declared in site/default.nix. Existing keys are left untouched.
@@ -24,8 +23,8 @@ declared in site/default.nix. Existing keys are left untouched.
   \e[36m--list\e[0m   show each node and whether it has a key, without generating
   \e[36m--help\e[0m   show this help
 
-Nodes are read from recipients.nix, so a new machine joins the mesh once its
-host key is added there; there is no roster to update here.
+Nodes are the hosts in conf/hosts.nix, each needing its host key in
+recipients.nix first.
 
 To rotate a key, delete both secrets/keys/wg-<node>.age and
 secrets/keys/wg-<node>.pub, re-run, then redeploy EVERY node: peers reject a
@@ -34,13 +33,13 @@ node whose public key they do not hold.\n'
 
 function list_nodes() {
     local node
-    while read -r node; do
+    for node in "${nodes[@]}"; do
         if [ -e "$keys_dir/wg-$node.age" ]; then
             printf '  %s wg-%s\n' "$mark_present" "$node"
         else
             printf '  %s wg-%s\n' "$mark_absent" "$node"
         fi
-    done < <(node_names)
+    done
 }
 
 function init_node() {
@@ -51,15 +50,11 @@ function init_node() {
     fi
     echo "$node:"
     local private public
-    private="$(quiet nix run 'nixpkgs#wireguard-tools' -- genkey)" ||
+    private="$(wg genkey)" ||
         die "could not generate a private key for $node"
-    public="$(printf '%s' "$private" | quiet nix run 'nixpkgs#wireguard-tools' -- pubkey)" ||
+    public="$(printf '%s' "$private" | wg pubkey)" ||
         die "could not derive the public key for $node"
-    register_secret "$age_file"
-    # A non-interactive stdin makes agenix use `cp /dev/stdin` as its editor.
-    printf '%s' "$private" |
-        (cd "$secrets_dir" && quiet nix run github:ryantm/agenix -- -e "$age_file") ||
-        die "agenix failed to encrypt $age_file"
+    printf '%s' "$private" | encrypt_secret "$age_file" || exit 1
     printf '  %s %s\n' "$mark_wrote" "$age_file"
     printf '%s\n' "$public" > "$pub_file" || die "could not write $pub_file"
     printf '  %s %s\n' "$mark_wrote" "keys/wg-$node.pub"
@@ -68,19 +63,17 @@ function init_node() {
 
 case "${1-}" in
     --help) usage; exit 0 ;;
-    --list) read_recipients; list_nodes; exit 0 ;;
+    --list) list_nodes; exit 0 ;;
     "") ;;
     *) die "unknown option '$1'" ;;
 esac
 
-[ -f "$rules" ] || die "no secrets.nix at $rules"
-read_recipients
 mkdir -p "$keys_dir"
 
 created=0
-while read -r node; do
+for node in "${nodes[@]}"; do
     init_node "$node" && created=$((created + 1)) || true
-done < <(node_names)
+done
 
 [ "$created" -gt 0 ] || exit 2
 printf '\n%s %d keypair%s generated\n' "$mark_present" \
