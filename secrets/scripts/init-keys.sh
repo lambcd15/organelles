@@ -36,7 +36,7 @@ for most of these, rotation makes existing data unreadable.\n'
 }
 
 function generate_rand() {
-    nix_run 'nixpkgs#authelia' -- crypto rand --length 64 --charset alphanumeric |
+    quiet nix run 'nixpkgs#authelia' -- crypto rand --length 64 --charset alphanumeric |
         sed -n 's/^Random Value: //p'
 }
 
@@ -45,7 +45,7 @@ function generate_rsa() (
     dir="$(mktemp -d)"
     trap 'rm -rf "$dir"' EXIT
     # Authelia derives the public half, so only private.pem is kept.
-    nix_run 'nixpkgs#authelia' -- crypto pair rsa generate --directory "$dir" >/dev/null ||
+    quiet nix run 'nixpkgs#authelia' -- crypto pair rsa generate --directory "$dir" >/dev/null ||
         die "authelia failed to generate an RSA keypair"
     [ -s "$dir/private.pem" ] || die "authelia wrote no private.pem"
     cat "$dir/private.pem"
@@ -56,10 +56,10 @@ function generate_rsa() (
 # committed beside it for garage.nix to read at evaluation time.
 function generate_garage_node() {
     local name="$1" der public
-    der="$(nix_run 'nixpkgs#openssl' -- genpkey -algorithm ed25519 -outform DER | base64 -w0)" ||
+    der="$(quiet nix run 'nixpkgs#openssl' -- genpkey -algorithm ed25519 -outform DER | base64 -w0)" ||
         die "openssl failed to generate an ed25519 key for $name"
     public="$(base64 -d <<<"$der" |
-        nix_run 'nixpkgs#openssl' -- pkey -inform DER -pubout -outform DER | tail -c 32 | base64 -w0)" ||
+        quiet nix run 'nixpkgs#openssl' -- pkey -inform DER -pubout -outform DER | tail -c 32 | base64 -w0)" ||
         die "openssl failed to derive the public key for $name"
     { base64 -d <<<"$public" | od -An -tx1 -v | tr -d ' \n'; echo; } >"$keys_dir/$name.pub" ||
         die "could not write $keys_dir/$name.pub"
@@ -70,9 +70,9 @@ function generate_garage_node() {
 # for <selector>._domainkey is committed beside it for the DNS statics.
 function generate_dkim() {
     local name="$1" pem public
-    pem="$(nix_run 'nixpkgs#openssl' -- genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048)" ||
+    pem="$(quiet nix run 'nixpkgs#openssl' -- genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048)" ||
         die "openssl failed to generate an RSA key for $name"
-    public="$(nix_run 'nixpkgs#openssl' -- pkey -pubout -outform DER <<<"$pem" | base64 -w0)" ||
+    public="$(quiet nix run 'nixpkgs#openssl' -- pkey -pubout -outform DER <<<"$pem" | base64 -w0)" ||
         die "openssl failed to derive the public key for $name"
     printf 'v=DKIM1; k=rsa; p=%s\n' "$public" >"$keys_dir/$name.txt" ||
         die "could not write $keys_dir/$name.txt"
@@ -83,9 +83,9 @@ function generate_dkim() {
 # evaluation time. Garage takes IDs of GK and 24 hex digits.
 function generate_s3_key() {
     local name="$1" id
-    id="GK$(nix_run 'nixpkgs#openssl' -- rand -hex 12)" || die "openssl failed to draw an ID for $name"
+    id="GK$(quiet nix run 'nixpkgs#openssl' -- rand -hex 12)" || die "openssl failed to draw an ID for $name"
     echo "$id" >"$keys_dir/$name.id" || die "could not write $keys_dir/$name.id"
-    nix_run 'nixpkgs#openssl' -- rand -hex 32 | tr -d '\n'
+    quiet nix run 'nixpkgs#openssl' -- rand -hex 32 | tr -d '\n'
 }
 
 # Meilisearch makes a key the HMAC of its uid under the master key, so a scoped
@@ -93,12 +93,12 @@ function generate_s3_key() {
 # beside it for meilisearch.nix to read at evaluation time.
 function generate_meilisearch() {
     local name="$1" master uid
-    master="$(cd "$secrets_dir" && nix_run github:ryantm/agenix -- -d keys/meilisearch-master.age)" ||
+    master="$(cd "$secrets_dir" && quiet nix run github:ryantm/agenix -- -d keys/meilisearch-master.age)" ||
         die "agenix failed to decrypt keys/meilisearch-master.age, from which $name derives;" \
             "create it first"
     uid="$(cat /proc/sys/kernel/random/uuid)"
     echo "$uid" >"$keys_dir/$name.uid" || die "could not write $keys_dir/$name.uid"
-    printf '%s' "$uid" | nix_run 'nixpkgs#openssl' -- dgst -sha256 -hmac "$master" -r | cut -d' ' -f1 | tr -d '\n'
+    printf '%s' "$uid" | quiet nix run 'nixpkgs#openssl' -- dgst -sha256 -hmac "$master" -r | cut -d' ' -f1 | tr -d '\n'
 }
 
 function generate() {
@@ -108,7 +108,7 @@ function generate() {
             value="$(generate_rand)"
             [ -n "$value" ] || die "could not parse authelia's random value"
             printf '%s' "$value" ;;
-        hex) nix_run 'nixpkgs#openssl' -- rand -hex 32 | tr -d '\n' ;;
+        hex) quiet nix run 'nixpkgs#openssl' -- rand -hex 32 | tr -d '\n' ;;
         garage-node) generate_garage_node "$name" ;;
         dkim) generate_dkim "$name" ;;
         meilisearch) generate_meilisearch "$name" ;;
@@ -142,7 +142,7 @@ function init_key() {
     value="$(generate "$kind" "$name" && printf x)" || die "could not generate $age_file"
     # A non-interactive stdin makes agenix use `cp /dev/stdin` as its editor.
     printf '%s' "${value%x}" |
-        (cd "$secrets_dir" && nix_run github:ryantm/agenix -- -e "$age_file") ||
+        (cd "$secrets_dir" && quiet nix run github:ryantm/agenix -- -e "$age_file") ||
         die "agenix failed to encrypt $age_file"
     printf '  %s %s\n' "$mark_wrote" "$age_file"
     return 0
