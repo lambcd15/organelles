@@ -34,7 +34,8 @@
       };
     };
     secrets = {
-      token = { kind = "credential"; description = "Beszel hub token"; units.beszel-agent = config.site.hosts; };
+      # beszel-agent loads it wherever it runs
+      token = { kind = "credential"; description = "Beszel hub token"; hosts = [ ]; };
     };
   };
 }
