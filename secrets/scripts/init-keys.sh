@@ -39,16 +39,16 @@ function generate_rand() {
         sed -n 's/^Random Value: //p'
 }
 
-function generate_rsa() {
-    local dir
+# In a subshell, whose exit cleans up: a RETURN trap would outlive the function
+function generate_rsa() (
     dir="$(mktemp -d)"
-    trap 'rm -rf "$dir"' RETURN
+    trap 'rm -rf "$dir"' EXIT
     # Authelia derives the public half, so only private.pem is kept.
     nix_run 'nixpkgs#authelia' -- crypto pair rsa generate --directory "$dir" >/dev/null ||
         die "authelia failed to generate an RSA keypair"
     [ -s "$dir/private.pem" ] || die "authelia wrote no private.pem"
     cat "$dir/private.pem"
-}
+)
 
 # Garage's node_key is libsodium's ed25519 secret key, seed then public key,
 # kept base64-encoded; the public half, hex as `garage node id` shows it, is
