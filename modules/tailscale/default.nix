@@ -4,6 +4,8 @@ let
   relay-port = config.site.apps.headscale.ports.relay.port;
   tags = [ "sys-relay" ];
 in {
+  imports = [ ./serve.nix ];
+
   site.status.units = [ { id = "tailscale"; name = "Tailscale"; unit = "tailscaled.service"; } ];
 
   services.tailscale = {

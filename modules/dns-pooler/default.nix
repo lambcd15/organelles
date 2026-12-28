@@ -92,7 +92,7 @@ let
     '';
   # A fixed path, so a changed configuration reloads rather than changing the unit
   config-path = "/etc/dns-pooler/config.toml";
-in {
+in lib.mkIf (dns.provider != "tailscale") {
   site.status.units = [ {
     id = "dns-pooler";
     name = "dns-pooler";

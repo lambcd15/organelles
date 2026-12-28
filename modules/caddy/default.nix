@@ -9,6 +9,7 @@ let
   dns-plugin = {
     bunny = { version = "v1.2.0"; hash = "sha256-bvnbo/2YAxuzOL6Avfm5zd0RZLkYEg3I+yFxWx1HatY="; };
     cloudflare = { version = "v0.2.4"; hash = "sha256-Dmr2QgD2BJlm7PzUG4SOF0b1t1+3TN99zq7Y5QZvdHo="; };
+    tailscale.hash = "sha256-oafndkFjIdobeFdsOwzuBkNKkzBmEUcbHqyDuWPZC48=";
   }.${dns.provider};
   this-host = config.site.server.host;
   # hosts is filled only in the flake's final evaluation; before it, enabled says what runs here
@@ -86,15 +87,15 @@ in {
   config.services.caddy = {
       enable = true;
       package = pkgs.caddy.withPlugins {
-        plugins = [
-          "github.com/caddy-dns/${dns.provider}@${dns-plugin.version}"
+        plugins = lib.optional (dns-plugin ? version) "github.com/caddy-dns/${dns.provider}@${dns-plugin.version}" ++ [
           "github.com/tecosaur/caddy-fs-git@v0.0.0-20261101180219-0b62135bc0e2"
           "github.com/caddyserver/replace-response@v0.0.0-20250618171559-80962887e4c6"
           "github.com/mholt/caddy-l4@v0.1.2"
         ];
         inherit (dns-plugin) hash;
       };
-      globalConfig =
+      # Caddy asks Tailscale for a tailnet name's certificate by itself
+      globalConfig = lib.mkIf (dns.provider != "tailscale")
         ''
         # The challenge check finds the zone's nameservers through these, not
         # the system resolver, whose cache can trail a nameserver change by
@@ -128,7 +129,7 @@ in {
             (lib.mkBefore (lib.concatStrings (lib.mapAttrsToList branding-handle app.branding)))
           ++ lib.optional app.proxy (lib.mkAfter (reverse-proxy app)));
       }) apps) // {
-        "*.${config.site.domain}" = lib.mkIf config.site.server.authoritative {
+        "*.${config.site.domain}" = lib.mkIf (config.site.server.authoritative && dns.provider != "tailscale") {
           extraConfig =
             ''
             respond "In the beginning, there was darkness." 404
