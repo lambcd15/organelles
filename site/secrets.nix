@@ -41,6 +41,18 @@ in {
         code spanning several apps finds one by file.
       '';
     };
+    secrets-in-use = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      readOnly = true;
+      default = lib.unique (map (entry: entry.secret.path)
+        (lib.filter (entry: entry.default-hosts != [ ]) app-secrets ++ lib.filter (entry: hosts-of entry != [ ]) all-secrets));
+      description = ''
+        The paths in `secret-files` that a running app or some host uses, with
+        those installed nowhere, as entered in the app by hand, and optional
+        ones without a file: what the scripts under secrets/ offer to make.
+        Known only in the flake's final evaluation, which says where apps run.
+      '';
+    };
   };
 
   config = {

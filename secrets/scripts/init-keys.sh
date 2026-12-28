@@ -15,6 +15,7 @@ tool_name="init-keys"
 # shellcheck source=lib.sh
 . "$secrets_dir/scripts/lib.sh"
 
+load_used_secrets
 declared_keys="$(generated_keys)"
 # a meilisearch key derives from meilisearch-master, so comes after every other key
 mapfile -t service_keys < <(awk -F: 'NF && $2 != "wireguard" { print ($2 == "meilisearch"), $0 }' <<<"$declared_keys" |
@@ -23,7 +24,7 @@ mapfile -t service_keys < <(awk -F: 'NF && $2 != "wireguard" { print ($2 == "mei
 function usage() {
     printf '\e[1mUsage:\e[0m init-keys.sh [\e[36m--list\e[0m]
 
-Generate any declared key in secrets/keys/ that does not yet exist; each is
+Generate any key in secrets/keys/ that a host uses and does not yet exist; each is
 declared in the site.nix of what uses it (site.secrets). Existing keys are left
 untouched and reported as present.
 

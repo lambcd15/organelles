@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prompt for the credentials secrets.nix declares but the directory lacks.
+# Prompt for the credentials the hosts use but the directory lacks.
 #
 # These come from third parties — an API key, a token pasted from a dashboard —
 # so nothing can generate them. What a generator can do is know which are
@@ -18,8 +18,7 @@ tool_name="get-credentials"
 function usage() {
     printf '\e[1mUsage:\e[0m get-credentials.sh [\e[36m--list\e[0m] [\e[36mNAME\e[0m...]
 
-Prompt for each credential secrets.nix declares that does not yet exist, and
-encrypt it to the recipients declared there. Existing files are left untouched.
+Prompt for each credential a host uses that does not yet exist, and encrypt it to the recipients declared there. Existing files are left untouched.
 
   \e[36mNAME\e[0m     ask only for these, by path or basename (\e[36mtrek-mapbox-token\e[0m)
   \e[36m--list\e[0m   show which credentials are present, without asking for any
@@ -34,8 +33,8 @@ function describe() {
     printf '%s' "${secret_help[$path]-}"
 }
 
-function declared_credentials() {
-    declared_secrets | grep '^credentials/'
+function used_credentials() {
+    grep '^credentials/' <<<"$SECRETS_IN_USE" || true
 }
 
 function list_credentials() {
@@ -46,7 +45,7 @@ function list_credentials() {
         else
             printf '  %s %s\n' "$mark_absent" "$(basename "$path")"
         fi
-    done < <(declared_credentials)
+    done < <(used_credentials)
 }
 
 # Reads one secret without echo. Returns 1 when the answer is blank, so the
@@ -78,11 +77,12 @@ function get_credential() {
 
 case "${1-}" in
     --help) usage; exit 0 ;;
-    --list) list_credentials; exit 0 ;;
+    --list) load_used_secrets; list_credentials; exit 0 ;;
 esac
 
 [ -f "$rules" ] || die "no secrets.nix at $rules"
 read_recipients
+load_used_secrets
 
 descriptions="$(secret_descriptions)"
 declare -A secret_help=()
@@ -94,11 +94,11 @@ done <<<"$descriptions"
            "$tool_name" >&2
 
 # Named credentials are asked for even if they exist elsewhere in the roster;
-# with no names, every declared-but-absent one is.
+# with no names, every used-but-absent one is.
 wanted=()
 if [ $# -gt 0 ]; then
     for name in "$@"; do
-        match="$(declared_credentials | grep -E "(^|/)${name%.age}\.age$" || true)"
+        match="$(declared_secrets | grep '^credentials/' | grep -E "(^|/)${name%.age}\.age$" || true)"
         [ -n "$match" ] || die "no credential named '$name' in $rules"
         [ -e "$secrets_dir/$match" ] && die "$match already exists; delete it to replace"
         wanted+=("$match")
@@ -106,7 +106,7 @@ if [ $# -gt 0 ]; then
 else
     while IFS= read -r path; do
         [ -e "$secrets_dir/$path" ] || wanted+=("$path")
-    done < <(declared_credentials)
+    done < <(used_credentials)
 fi
 
 if [ ${#wanted[@]} -eq 0 ]; then
