@@ -1,5 +1,5 @@
 #!/usr/bin/env nix-shell
-#!nix-shell -i bash -p bash bcachefs-tools btrfs-progs curl clevis git gptfdisk gum util-linux
+#!nix-shell -i bash -p bash bcachefs-tools btrfs-progs curl clevis git gptfdisk gum nixVersions.latest tailscale util-linux
 
 set -euo pipefail
 
@@ -47,6 +47,10 @@ export GUM_SPIN_SPINNER="line"
 export BORDER_FOREGROUND="72"
 export PADDING="0 1"
 
+# A question about the flake's own settings would be hidden behind a spinner
+export NIX_CONFIG="extra-experimental-features = nix-command flakes
+accept-flake-config = true"
+
 MNT="/mnt"
 export MNT
 
@@ -84,26 +88,64 @@ function generate_ssh_key() {
     ssh-keygen -q -t ed25519 -N '' -C "root@${sysname}" -f "${MNT}/etc/ssh/ssh_host_ed25519_key"
     chmod 600 "${MNT}/etc/ssh/ssh_host_ed25519_key"
     gum join "$(gum style --foreground=72 "Public key:")" "$(cat "${MNT}/etc/ssh/ssh_host_ed25519_key.pub")"
-    gum confirm --affirmative="Pull" --negative="Skip" "Pull git repository to fetch updated secrets?" &&
-        gum spin --title="Pulling..." --show-stdout -- git -C "$scriptdir" pull --rebase || true
 }
 
-function nix_disable_nonessential_modules() {
-    local modules nonessential_modules
-    mapfile -t modules < <({
-        find "$scriptdir/modules" -mindepth 1 -maxdepth 1 -type f -name '*.nix' -printf '%f\n' | sed 's/\.nix$//'
-        find "$scriptdir/modules" -mindepth 1 -maxdepth 1 -type d -printf '%f\n'
-      } | sort -u)
-    nonessential_modules=()
-    for mod in "${modules[@]}"; do
-        if [[ "$mod" != system ]] && [[ ! "$mod" == hardware-* ]]; then
-            nonessential_modules+=("$mod")
-        fi
-    done
-    cp "$scriptdir/flake.nix" "$scriptdir/flake.nix.bak"
-    for mod in "${nonessential_modules[@]}"; do
-        sed -ri "s|^(\s*)${mod}(\s*)$|\1# ${mod}\2|" "$scriptdir/flake.nix"
-    done
+# Leaves the installed system signed in, so that it can be reached wherever it is.
+function interactive_join_tailnet() {
+    local login_server socket=/run/install-tailscaled.sock state="${MNT}/var/lib/tailscale" daemon
+    gum style --border="thick" "Tailscale"
+    gum confirm --affirmative="Join" --negative="Skip" "Join a tailnet?" || return 0
+    login_server="$(gum input --header=" Login server" --placeholder="leave blank for Tailscale's own")"
+    mkdir -p -m 0700 "$state"
+    tailscaled --statedir="$state" --socket="$socket" --tun=userspace-networking &>/tmp/tailscaled.log &
+    daemon=$!
+    tailscale --socket="$socket" up --hostname="$sysname" --accept-dns=false ${login_server:+--login-server="$login_server"}
+    gum join "$(gum style --foreground=72 "Address:")" "$(tailscale --socket="$socket" ip -4)"
+    kill "$daemon"
+    wait "$daemon" || true
+}
+
+# Writes a flake of one minimal system: the machine's hardware, the base system and Tailscale,
+# enough to boot, be reached and be deployed to. Without site.hosts nothing is any host's, so
+# it holds no secrets.
+function write_minimal_flake() {
+    local hardware
+    hardware="$(sed -n "/^ *$sysname = {/,/^        };/p" "$scriptdir/flake.nix" | grep -om1 'hardware-[a-z0-9-]*')" ||
+        { gum log --level=error "No hardware- module among ${sysname}'s in flake.nix"; exit 1; }
+    minimal_flake="$(mktemp -d)"
+    {
+        echo "{ inputs.conf.url = \"git+file://$scriptdir\";"
+        echo "  outputs = { conf, ... }: let name = \"$sysname\"; hardware = \"$hardware\";"
+        cat <<'EOF'
+    inherit (conf.inputs) nixpkgs agenix flake-utils-plus;
+    full = conf.nixosConfigurations.${name};
+    site-lib = import "${conf}/site/lib.nix" { inherit (nixpkgs) lib; };
+  in {
+    nixosConfigurations.${name} = nixpkgs.lib.nixosSystem {
+      system = "x86_64-linux";
+      specialArgs = { inputs = conf.inputs // { self = conf; }; inherit site-lib; };
+      modules = site-lib.site-modules [ "${conf}/apps" "${conf}/modules" ] ++ [
+        agenix.nixosModules.default
+        flake-utils-plus.nixosModules.autoGenFromInputs
+        "${conf}/site"
+        "${conf}/modules/system"
+        "${conf}/modules/tailscale"
+        "${conf}/modules/${hardware}.nix"
+        {
+          networking.hostName = name;
+          site = {
+            inherit (full.config.site) domain server;
+            ports = { ssh.hosts = [ name ]; tailscale.hosts = [ name ]; };
+            confine.mode = "off";
+            meilisearch.host = name;
+          };
+        }
+      ];
+    };
+  };
+}
+EOF
+    } > "$minimal_flake/flake.nix"
 }
 
 # 
@@ -264,6 +306,7 @@ function format_bcachefs_drive_args() {
     done
     ((drive_counters['fg']=1))
     for dev in "${data_drives_hot[@]}"; do
+        [ -n "$dev" ] || continue # no hot drives
         bcachefs_drive_args+=(
             --label="data.hot.$((drive_counters['fg']++))"
             --compression=lz4
@@ -437,37 +480,45 @@ function interactive_restore_host_state() {
 # 
 # Entrypoint
 
-sysname="$(gum choose --header=" System designation" 'golgi (hetzner VM)' 'nucleus (bare-metal NAS)' | cut -d' ' -f1)"
+sysname="$(gum spin --title="Reading the flake" --show-stdout -- nix eval --raw "$scriptdir#nixosConfigurations" \
+    --apply 'systems: builtins.concatStringsSep "\n" (builtins.attrNames systems)' | gum choose --header=" System designation")"
 gum join "$(gum style --foreground=72 "System:")" "$sysname"
+write_minimal_flake
 
-if [ "$sysname" = "golgi" ]; then
-    interactive_format_boot_btrfs
-    generate_ssh_key
-elif [ "$sysname" = "nucleus" ]; then
-    interactive_format_boot_bcachefs
+# What the system mounts says how to lay out its drives.
+layout="$(gum spin --title="Reading ${sysname}'s configuration" --show-stdout -- \
+    nix eval --raw "$minimal_flake#nixosConfigurations.$sysname.config.fileSystems" \
+    --apply 'mounts: mounts."/".fsType + (if mounts ? "/data" then " data" else "")')"
+read -r root_fs has_data <<<"$layout"
+
+case "$root_fs" in
+    btrfs) interactive_format_boot_btrfs ;;
+    bcachefs) interactive_format_boot_bcachefs ;;
+    *)
+        gum log --level=error "Cannot lay out ${sysname}'s drives: its root is ${root_fs}, and only btrfs and bcachefs are supported"
+        exit 1 ;;
+esac
+if [ -n "$has_data" ]; then
     interactive_format_data_bcachefs
     mount_data
     interactive_restore_host_state
-    generate_ssh_key
 fi
+generate_ssh_key
+interactive_join_tailnet
 
-gum style --border=thick "Installing NixOS"
-
-gum style "Disabling non-essential modules in flake.nix for a minimal install"
-nix_disable_nonessential_modules
+gum style --border=thick "Installing a minimal NixOS"
 
 if ! gum confirm --affirmative="Continue" --negative="Abort" "Proceed with NixOS install?"; then
     gum join --align=center --vertical \
         "$(gum style --foreground=217 "Remaining install steps")" \
         "$(gum style --border=rounded --border-foreground=217 \
-"1. cd ${scriptdir#"$(realpath "$(pwd)/")"}
-2. nixos-install --root ${MNT} --flake .#${sysname}
-3. umount -R ${MNT}
-4. shutdown -h now")"
+"1. nixos-install --root ${MNT} --flake ${minimal_flake}#${sysname} --no-root-passwd
+2. umount -R ${MNT}
+3. shutdown -h now")"
     exit 1
 fi
 
-nix-shell -p nixVersions.latest -p git --run "nixos-install --root ${MNT} --flake .#${sysname}"
+nixos-install --root "$MNT" --flake "$minimal_flake#$sysname" --no-root-passwd
 umount -R "${MNT}"
 
 gum confirm --affirmative="Shutdown" --negative="No" "Installation complete, shutdown now?" &&
