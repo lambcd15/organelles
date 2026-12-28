@@ -98,6 +98,22 @@ in {
     }) nodes;
     users.groups = lib.mapAttrs' (_: node: lib.nameValuePair node.user { }) nodes;
 
+    # Caddy takes a configuration only with every certificate there, so each has a stand-in until its
+    # machine joins. On activation, since a switch reloads Caddy before it starts any new unit.
+    system.activationScripts.tailnet-certs = {
+      deps = [ "users" "groups" ];
+      text = lib.concatStrings (lib.mapAttrsToList (name: node: ''
+        install -d -m 2750 -o ${node.user} -g ${caddy.group} ${cert-dir}/${name}
+        if [ ! -s ${cert name} ] || [ ! -s ${key name} ]; then
+          ${lib.getExe pkgs.openssl} req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650 \
+            -subj "/CN=${node.domain}" -addext "subjectAltName=DNS:${node.domain}" \
+            -keyout ${key name} -out ${cert name} 2>/dev/null
+        fi
+        chown ${node.user}:${caddy.group} ${cert name} ${key name}
+        chmod 640 ${cert name} ${key name}
+      '') nodes);
+    };
+
     systemd.services = lib.mkMerge [
       (each (name: node: {
         ${unit name} = {
@@ -124,9 +140,8 @@ in {
         "${unit name}-publish" = {
           description = "Serve and certify the tailnet machine ${name}";
           wantedBy = [ "multi-user.target" ];
-          requires = [ "tailnet-certs.service" ];
           bindsTo = [ "${unit name}.service" ];
-          after = [ "${unit name}.service" "tailnet-certs.service" ];
+          after = [ "${unit name}.service" ];
           serviceConfig = hardening // {
             ExecStart = lib.getExe (publish name node);
             User = node.user;
@@ -138,24 +153,6 @@ in {
         };
       }))
       {
-        # Caddy starts only with every certificate there, so each has a stand-in until its machine joins
-        tailnet-certs = {
-          description = "Make places for the tailnet machines' certificates";
-          requiredBy = [ "caddy.service" ];
-          before = [ "caddy.service" ];
-          path = [ pkgs.openssl ];
-          script = lib.concatStrings (lib.mapAttrsToList (name: node: ''
-            install -d -m 2750 -o ${node.user} -g ${caddy.group} ${cert-dir}/${name}
-            if [ ! -s ${cert name} ] || [ ! -s ${key name} ]; then
-              openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650 \
-                -subj "/CN=${node.domain}" -addext "subjectAltName=DNS:${node.domain}" \
-                -keyout ${key name} -out ${cert name}
-              chown ${node.user}:${caddy.group} ${cert name} ${key name}
-              chmod 640 ${cert name} ${key name}
-            fi
-          '') nodes);
-          serviceConfig = { Type = "oneshot"; RemainAfterExit = true; };
-        };
         tailnet-certs-reload = {
           description = "Give Caddy the tailnet machines' new certificates";
           serviceConfig = {
@@ -167,7 +164,6 @@ in {
     ];
     systemd.paths.tailnet-certs-reload = {
       wantedBy = [ "multi-user.target" ];
-      after = [ "tailnet-certs.service" ];
       pathConfig.PathChanged = map cert (lib.attrNames nodes);
     };
 
