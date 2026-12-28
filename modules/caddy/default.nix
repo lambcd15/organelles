@@ -87,7 +87,7 @@ in {
           "github.com/caddyserver/replace-response@v0.0.0-20250618171559-80962887e4c6"
           "github.com/mholt/caddy-l4@v0.1.2"
         ];
-        hash = "sha256-tN9VWwEebeLzKOFtMRkV/rlWt7NjhTkfYXsOJPqM0wE=";
+        hash = "sha256-bvnbo/2YAxuzOL6Avfm5zd0RZLkYEg3I+yFxWx1HatY=";
       };
       globalConfig =
         ''

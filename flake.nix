@@ -176,6 +176,10 @@
               message = "flake.nix builds ${toString (builtins.attrNames machines)}, but site.nix names the hosts ${toString config.site.hosts}";
             } ];
           }) {
+            # flake-utils-plus hands every host one shared nixpkgs, which ignores
+            # the host's nixpkgs.config; use the instance built with it instead.
+            nixpkgs.pkgs = nixpkgs.lib.mkForce machine-systems.${name}.pkgs;
+            nixpkgs.config = nixpkgs.lib.mkForce { };
             site = nixpkgs.lib.recursiveUpdate (machine-site name setup) {
               apps = nixpkgs.lib.recursiveUpdate global-enabled-apps
                 (machine-site name setup).apps;

@@ -58,6 +58,7 @@ let
     "else" = otherwise;
   };
   domain-ref = name: "#domain-${name}";
+  sieve-list = strings: "[${concatStringsSep ", " (map builtins.toJSON strings)}]";
   split-address = address: let parts = lib.splitString "@" address; in {
     local = lib.head parts;
     domain = lib.last parts;
@@ -115,17 +116,17 @@ let
     }
   '';
   # A reply to an app's mail is answered weekly per sender and dropped; anything else is refused
-  noreply-script = "noreply";
   noreply-interval-seconds = 604800;
-  noreply-sieve = ''
-    require ["envelope", "envelope-dsn", "variables", "enotify", "reject", "vnd.stalwart.expressions"];
+  arriving-script = "arriving";
+  arriving-sieve = ''
+    require ["envelope", "envelope-dsn", "variables", "enotify", "reject", "editheader", "regex", "vnd.stalwart.expressions"];
     # The envelope test reads several recipients as one string, so lists go through expressions
     if eval "contains(envelope.to, 'noreply@${domain}')" {
       set "address" "noreply@${domain}";
       set "alone" "no";
       if eval "count(envelope.to) == 1" {
         set "alone" "yes";
-        if envelope :matches "orcpt" ["noreply+*@${domain}", "rfc822;noreply+*@${domain}"] {
+        if envelope :matches "orcpt" ["noreply@*.${domain}", "rfc822;noreply@*.${domain}"] {
           set "address" "noreply@''${1}.${domain}";
         }
       }
@@ -154,13 +155,105 @@ let
         reject "550 5.7.1 ''${address} does not receive mail; write to ${contact} instead";
       }
     }
+  '' + tag-sieve;
+  # The {user}.{domain} of each address that can be filed at, bar those that are mail domains themselves
+  filing-labels = lib.subtractLists (map (d: d.name) hosted) (map (lib.replaceStrings [ "@" ] [ "." ])
+    (filter (address: let a = split-address address; in lib.elem a.domain filing && !lib.hasInfix "." a.local)
+      (lib.concatMap (account: account.addresses) accounts)));
+  # ORCPT patterns whose ''${1} is the location in {location}@{user}.{domain}
+  filed-at = sieve-list (lib.concatMap (label: [ "rfc822;*@${label}" "*@${label}" ]) filing-labels);
+  # Clients reply as {user}@{domain} to mail sent to {location}@{user}.{domain}. Its References
+  # gain a tag naming that address, which replies copy, so that reply-from-sieve can send them from
+  # it: <{location}.{hash}@sent-to.{user}.{domain}>. The hash is of the message's own id, so that
+  # threading, which goes by References, never joins mail by it. It goes last, as some clients
+  # take the first for the thread's root.
+  tag-sieve = lib.optionalString (filing-labels != [ ]) ''
+    set "label" "";
+    if eval "count(envelope.to) == 1" {
+      if envelope :matches "orcpt" ${filed-at} {
+        set "location" "''${1}";
+        if envelope :domain :matches "orcpt" "*" { set "label" "''${1}"; }
+      }
+    }
+    if allof (not string :is "''${label}" "", header :matches "message-id" "?*",
+              string :regex "''${location}" "^${location-pattern}$") {
+      let "code" "substring(hash(header.message-id, 'sha256'), 0, 16)";
+      let "owner" "split_once(label, '.')[0] + '@' + split_once(label, '.')[1]";
+      if not address :is ["to", "cc"] "''${owner}" {
+        let "references" "trim(header.references.raw)";
+        ${shorten-references}
+        deleteheader "references";
+        addheader "References" "''${references} <''${location}.''${code}@sent-to.''${label}>";
+      }
+    }
   '';
-  # Delivery to {user}+{location}@{domain} keeps that address only as ORCPT. What follows
-  # its first +, less any further +tag, is split on dots (:detail would take the last +).
+  # Stalwart writes an edited header unfolded, and a line may have 998 characters. As mail clients
+  # do, the first and latest are kept, leaving room for a tag.
+  shorten-references = ''
+    if eval "len(references) > 840" {
+      let "first" "split_once(references, '>')[0] + '> '";
+      if eval "len(first) > 150" { set "first" ""; }
+      let "references" "first + '<' + split_once(substring(references, len(references) - 690, 690), '<')[1]";
+    }
+  '';
+  # RFC 5322's dot-atom, which needs no quoting in the msg-id or address it is put in
+  location-pattern = let atom = "[a-z0-9!#$%&'*+/=?^_`{|}~-]+"; in "${atom}([.]${atom})*";
+  # Sends a reply as {user}@{domain} from the address the mail it answers was sent to, by
+  # tag-sieve's tag, which no recipient sees. {user}+direct@{domain} is sent as {user}@{domain}
+  # regardless. S/MIME and PGP mail keeps its sender, which its signature may name.
+  reply-from-script = "reply-from";
+  reply-from-sieve = ''
+    require ["envelope", "variables", "editheader", "regex", "vnd.stalwart.expressions", "vnd.stalwart.while"];
+    set "location" "";
+    set "label" "";
+    let "references" "trim(header.references.raw)";
+    let "tags" "0";
+    let "more" "1";
+    while "more" {
+      if string :regex "''${references}" "<([^<>]*)[.][0-9a-f]{16}@sent-to[.](${concatStringsSep "|" (map (lib.replaceStrings [ "." ] [ "[.]" ]) filing-labels)})>" {
+        set "tag" "''${0}";
+        set "location" "''${1}";
+        set "label" "''${2}";
+        set :replace "''${tag}" "" "references" "''${references}";
+        let "tags" "tags + 1";
+      } else {
+        let "more" "0";
+      }
+    }
+    if eval "tags > 0" {
+      let "references" "trim(references)";
+      ${shorten-references}
+      deleteheader "references";
+      if not string :is "''${references}" "" { addheader "References" "''${references}"; }
+    }
+    set "sender" "";
+    if string :regex "''${envelope.from}" "^(.+)[+]direct(@.+)$" {
+      set "sender" "''${1}''${2}";
+    } elsif string :regex "''${location}" "^${location-pattern}$" {
+      let "owner" "split_once(label, '.')[0] + '@' + split_once(label, '.')[1]";
+      if string :is "''${envelope.from}" "''${owner}" { set "sender" "''${location}@''${label}"; }
+    }
+    if allof (not string :is "''${sender}" "", address :is "from" "''${envelope.from}",
+              not header :matches "content-type" ["multipart/signed*", "multipart/encrypted*", "application/pkcs7-mime*", "application/x-pkcs7-mime*"]) {
+      set :quoteregex "address" "''${envelope.from}";
+      # Raw, to keep an encoded name; the last match, as the name may hold the address
+      if string :regex "''${header.from.raw}" "(?is)^(.*)''${address}(.*)$" {
+        set "from" "''${1}''${sender}''${2}";
+        deleteheader "from";
+        addheader "From" "''${from}";
+        set "envelope.from" "''${sender}";
+      }
+    }
+  '';
+  # The address mail was sent to survives only as ORCPT: {location}@{user}.{domain}, or
+  # {user}+{location}@{domain}, whose location follows the first + (:detail would take the
+  # last). Less any further +tag, the location is split on dots.
   filing-sieve = ''
     require ["envelope", "envelope-dsn", "variables", "fileinto", "mailbox"];
-    if envelope :localpart :matches "orcpt" "*+*" {
-      set "local" "''${2}";
+    set "local" "";
+    if envelope :matches "orcpt" ${filed-at} { set "local" "''${1}"; }
+    elsif envelope :localpart :matches "orcpt" "*+*" { set "local" "''${2}"; }
+    if not string :is "''${local}" "" {
       if string :matches "''${local}" "*+*" { set "local" "''${1}"; }
       if string :matches "''${local}" "*.*.*" { set "a" "''${1}"; set "b" "''${2}"; set "c" "''${3}"; }
       elsif string :matches "''${local}" "*.*" { set "a" "''${1}"; set "b" "''${2}"; }
@@ -292,11 +385,11 @@ let
     (upsert "SieveUserScript" [ "name" ] {
       filing = { name = filing-script; contents = filing-sieve; isActive = true; };
     })
-    (upsert "SieveSystemScript" [ "name" ] {
-      noreply = {
-        name = noreply-script;
-        description = "Drops a person's reply to an app's noreply address, answering it once a week per sender, and rejects other mail there";
-        contents = noreply-sieve;
+    (upsert "SieveSystemScript" [ "name" ] ({
+      arriving = {
+        name = arriving-script;
+        description = "Drops a person's reply to an app's noreply address, answering it once a week per sender, and rejects other mail there; tags mail to filing addresses for reply-from";
+        contents = arriving-sieve;
         isActive = true;
       };
       app-from = {
@@ -305,7 +398,14 @@ let
         contents = app-from-sieve;
         isActive = true;
       };
-    })
+    } // lib.optionalAttrs (filing-labels != [ ]) {
+      reply-from = {
+        name = reply-from-script;
+        description = "Sends a reply from the address the mail it answers was sent to";
+        contents = reply-from-sieve;
+        isActive = true;
+      };
+    }))
     (update "SieveSystemInterpreter" {
       defaultFromAddress."else" = quote "noreply@${domain}";
       defaultFromName."else" = quote domain;
@@ -341,10 +441,10 @@ let
     })
     (update "MtaStageData" {
       maxMessageSize."else" = toString max-message-bytes;
-      script = expression [
-        { condition = "local_port == 25"; value = quote noreply-script; }
+      script = expression ([
+        { condition = "local_port == 25"; value = quote arriving-script; }
         { condition = from-apps; value = quote app-from-script; }
-      ] "false";
+      ] ++ optional (filing-labels != [ ]) { condition = "!is_empty(authenticated_as)"; value = quote reply-from-script; }) "false";
       enableSpamFilter = expression [ { condition = from-apps; value = "false"; } ] "is_empty(authenticated_as)";
       dkimSignDomain = expression (map (name: {
         condition = "(!is_empty(authenticated_as) || ${from-apps}) && (sender_domain == ${quote name} || ends_with(sender_domain, ${quote ".${name}"}))";

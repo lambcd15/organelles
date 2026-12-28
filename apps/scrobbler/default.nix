@@ -34,6 +34,9 @@ in {
     }
   ];
 
+  # CVE-2026-72591: SSRF, but only for a logged-in user; no fixed release yet.
+  nixpkgs.config.permittedInsecurePackages = [ "koito-0.3.2" ];
+
   services.koito = {
     enable = true;
     # Titles are strung together inside the client, and it serves its chunks and

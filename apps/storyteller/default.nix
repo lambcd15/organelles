@@ -2,7 +2,9 @@
 
 let
   storyteller = config.site.apps.storyteller;
-  storyteller-pkg = pkgs.callPackage ./package.nix { whisper = pkgs.whisper-cpp-vulkan; };
+  storyteller-pkg = pkgs.callPackage ./package.nix {
+    whisper = pkgs.whisper-cpp-vulkan.override { llama-cpp = import ../llm/llama-cpp.nix pkgs; };
+  };
   storyteller-import = "/data/media/books";
   # optional: a user token from hardcover.app
   has-hardcover-token = builtins.pathExists storyteller.secrets.hardcover-token.file;

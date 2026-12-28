@@ -6,11 +6,6 @@ let
   lyrion-domains = [ "music.lan" mdns-alias ];
   music-dir = "/data/media/music";
   inherit (config.site) ports;
-  # GCC 16 vectorises Image::Scale's cos() into libmvec calls, but the module
-  # links without -lm, so it fails to load with an undefined _ZGVbN2v_cos.
-  perlPackages = pkgs.perlPackages.overrideScope (_: super: {
-    ImageScale = super.ImageScale.overrideAttrs { NIX_LDFLAGS = "-lm"; };
-  });
   # Upstream PR pending; drop the patch (or the plugin) once it is released.
   deezer-plugin = pkgs.applyPatches {
     name = "lms-deezer-3.3.0";
@@ -22,7 +17,7 @@ let
     };
     patches = [ ./deezer-global-search.patch ];
   };
-  patched-slimserver = (pkgs.slimserver.override { inherit perlPackages; }).overrideAttrs (old: {
+  patched-slimserver = pkgs.slimserver.overrideAttrs (old: {
     postPatch = (old.postPatch or "") + ''
       # Temporary workaround for SQLite/FTS corruption.
       rm -rf Slim/Plugin/FullTextSearch

@@ -66,6 +66,7 @@ in {
         proc.enabled = true;
       };
       oidc = {
+        enabled = true;
         issuer = config.site.apps.authelia.url;
         client_id = "headplane";
         client_secret_path = app.auth.clients.headplane.secret.decrypted;

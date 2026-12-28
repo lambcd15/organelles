@@ -9,17 +9,22 @@ let
   # Next.js spells any loopback address localhost in a middleware rewrite, and proxies one not
   # at its own origin, which behind Caddy means to itself over https: so it listens as localhost
   bulwark = "localhost:${toString bulwark-port}";
-  # Stalwart's HTTP routes in 1.0.3. Under /api, Bulwark has its own
+  # Stalwart's HTTP routes in 1.3.1. Under /api, Bulwark has its own
   # /api/account/* and /api/auth/*, so of those only Stalwart's exact paths.
   stalwart-paths = [
-    "/jmap" "/jmap/*"
-    # Not its oauth-authorization-server: its own OAuth can't sign these users in, and
-    # oauth-protected-resource sends clients to Authelia instead
-    "/.well-known/jmap" "/.well-known/oauth-protected-resource*"
+    "/jmap" "/jmap/*" "/dav" "/dav/*" "/.well-known/*" "/robots.txt"
     "/admin*" "/account*"
     "/api/account" "/api/auth" "/api/auth/client"
     "/api/calendar/*" "/api/discover/*" "/api/live/*" "/api/schema" "/api/schema/*" "/api/token/*"
+    # Its pages for visitors, with their assets, theme and API. Bulwark's own booking and
+    # poll links are to /book and /poll too, and so don't work
+    "/book" "/book/*" "/poll" "/poll/*" "/rsvp" "/rsvp/*" "/video/*" "/calendar/rsvp"
+    "/ui-*" "/branding"
+    "/api/booking/*" "/api/poll/*" "/api/pow" "/api/rsvp" "/api/signin/*"
   ];
+  # Its own OAuth can't sign these users in; its oauth-protected-resource sends clients
+  # to Authelia instead
+  withheld-paths = [ "/.well-known/oauth-authorization-server*" "/.well-known/openid-configuration*" ];
   # Client autoconfiguration; Caddy matches paths case-insensitively, as Outlook needs
   autoconfig-paths = [
     "/.well-known/autoconfig/*" "/.well-known/mail-v1.xml" "/.well-known/user-agent-configuration.json"
@@ -70,6 +75,10 @@ in {
     };
     services.caddy.virtualHosts = {
       ${hostname}.extraConfig = ''
+        @withheld path ${toString withheld-paths}
+        handle @withheld {
+            respond 404
+        }
         ${to-stalwart (stalwart-paths ++ autoconfig-paths)}
         handle {
             reverse_proxy ${bulwark}

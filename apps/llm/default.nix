@@ -2,6 +2,7 @@
 
 let
   llm = config.site.apps.llm;
+  llama-cpp = (import ./llama-cpp.nix pkgs).override { vulkanSupport = true; };
   pool = llm.remotes ++ lib.optional llm.local ":${toString llm.port}";
   lb-policy = if llm.local-fallback || lib.length pool < 2 then "first" else "round_robin";
   pool-proxy =
@@ -77,7 +78,7 @@ in lib.mkMerge [
   (lib.mkIf llm.local {
     services.llama-cpp = {
       enable = true;
-      package = pkgs.llama-cpp-vulkan;
+      package = llama-cpp;
       settings = {
         host = "127.0.0.1";
         port = llm.port;
@@ -124,7 +125,7 @@ in lib.mkMerge [
       environment = gpu-environment // { LLAMA_CACHE = "/var/cache/llama-cpp"; };
       serviceConfig = {
         ExecStart = lib.escapeShellArgs [
-          (lib.getExe' pkgs.llama-cpp-vulkan "llama-server")
+          (lib.getExe' llama-cpp "llama-server")
           "--host" "127.0.0.1"
           "--port" (toString llm.ports.embedding.port)
           "--hf-repo" "jinaai/jina-embeddings-v5-text-nano-retrieval-GGUF:F16"
