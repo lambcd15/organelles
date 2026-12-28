@@ -1,4 +1,4 @@
-#!/usr/bin/env sh
+#!/usr/bin/env bash
 self=$(realpath "$0")
 if [ -z "$CONF_REPO_URL" ]; then
   repo_url=$(
