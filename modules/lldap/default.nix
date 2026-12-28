@@ -48,7 +48,10 @@ in {
     serviceConfig = {
       # started before it listens, which Authelia's startup check would beat
       ExecStartPost = pkgs.writeShellScript "lldap-listening" ''
-        until (: </dev/tcp/localhost/${toString config.services.lldap.settings.ldap_port}) 2>/dev/null; do sleep 0.5; done
+        until (: </dev/tcp/localhost/${toString config.services.lldap.settings.ldap_port}) 2>/dev/null; do
+          kill -0 "$MAINPID" || exit 1 # it exited, and is to be restarted rather than waited for
+          sleep 0.5
+        done
       '';
       Restart = "on-failure";
       RestartSec = 5;

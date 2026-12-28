@@ -99,7 +99,8 @@ in {
     ports = {
       postgres = site-lib.mesh postgres.port postgres.unit (clients-of databases.postgres) // { inherit (servers) hosts; };
       # Postgres asks each client's host on 113, which it can't be told otherwise
-      ident = site-lib.mesh 113 "oidentd" { ${postgres.unit} = servers.hosts; };
+      ident = site-lib.mesh 113 "oidentd" { ${postgres.unit} = servers.hosts; }
+        // { hosts = lib.unique (lib.concatLists (lib.attrValues config.site.ports.postgres.clients)); };
       valkey = site-lib.mesh valkey.port valkey.unit (clients-of databases.valkey) // { inherit (servers) hosts; };
     };
     secrets = lib.mapAttrs' (name: user: lib.nameValuePair "valkey-${name}" ({
