@@ -69,7 +69,7 @@ function get_credential() {
     }
     # A non-interactive stdin makes agenix use `cp /dev/stdin` as its editor.
     printf '%s' "$value" |
-        (cd "$secrets_dir" && nix_run github:ryantm/agenix -- -e "$path") ||
+        (cd "$secrets_dir" && quiet nix run github:ryantm/agenix -- -e "$path") ||
         die "agenix failed to encrypt $path"
     printf '  %s %s\n' "$mark_wrote" "$path" >&2
     return 0
