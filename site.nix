@@ -3,6 +3,8 @@
   hosts = [ "spitfire" ];
   domain = "tail7a4362.ts.net";
   dns.provider = "tailscale";
+  # Each a machine in the tailnet, to share with other people's; Authelia comes with them
+  tailnet.shared-apps = [ "immich" "home-assistant" "sftpgo" ];
   # mail's records are apps/mail/stalwart.nix's
   server.admin = {
     hashedPassword = "$y$j9T$sClB16A3JbID6RKy6OZKC/$pxkA5X1pDpsh4XinWxc3om211a7ieeKI1mpL5YBnoC7";

@@ -43,3 +43,17 @@ re-encrypting to the new key.
 * Deploying
 
 From =nix develop=, run =deploy .#<machine>= for one machine, or =deploy .= for all.
+
+* Sharing apps from a tailnet
+
+On a site whose domain is a tailnet's, each app is a Tailscale Service, which
+cannot be shared with another tailnet. The apps in =tailnet.shared-apps= in
+[[file:site.nix][site.nix]] are machines instead, and so is Authelia, which they sign in through. After
+deploying a change to that list:
+
+1. In the admin console, delete the Services now replaced by machines, freeing their names.
+2. On the host, run =sudo tailnet-login=, and sign in at each link as yourself, not with a tag.
+3. In the admin console, disable key expiry for each new machine.
+4. Share each app's machine, and =auth= too if the app signs in through Authelia.
+
+Each person also needs an account in LLDAP, in the group named after the app.
