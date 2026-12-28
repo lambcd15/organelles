@@ -16,118 +16,61 @@
 
   nixConfig.sandbox = "relaxed";
 
-  outputs = inputs@{ self, nixpkgs, flake-utils-plus, agenix, declarative-jellyfin, ... }:
+  outputs = inputs@{ self, nixpkgs, flake-utils-plus, agenix, ... }:
     let
       site-config = import ./site;
       site-lib = import ./site/lib.nix { inherit (nixpkgs) lib; };
       modules = flake-utils-plus.lib.exportModules (nixpkgs.lib.concatMap (root:
         nixpkgs.lib.mapAttrsToList (name: _: root + "/${name}") (builtins.readDir root)) [ ./apps ./modules ]);
-      core-modules = site-lib.site-modules [ ./apps ./modules ] ++ [ { site = import ./site.nix; } ] ++ (with modules; [
+      # What every site needs, each doing nothing where nothing calls for it; the rest is chosen in conf/hosts.nix
+      core-modules = site-lib.site-modules [ ./apps ./modules ] ++ [ ./site/conf.nix ] ++ (with modules; [
         agenix.nixosModules.default
-        beszel-agent
         caddy
-        crowdsec
         databases
         dns-pooler
         high-availability
-        mail
         mail-relay
         meilisearch
         site-config
         status
         system
         tailscale
-        vaultwarden
         wireguard-mesh
-        zsh
       ]);
-      machines = {
-        golgi = {
-          server = {
-            authoritative = true;
-            ipv6 = "2a01:4ff:f0:cc83";
-          };
-          modules = with modules; [
-            authelia
-            lldap
-            beszel-hub
-            fava
-            hardware-hetzner
-            headscale
-            ntfy
-            # mealie
-            memos
-            microbin
-            rustical
-            site-root
-            syncthing
-          ];
-        };
-        centrosome = {
-          modules = with modules; [ hardware-oracle ];
-        };
-        nucleus = {
-          apps.llm.remotes = [ "tranquillity.lan:5521" ];
-          modules = with modules; [
-            authelia
-            lldap
-            data-mounts
-            declarative-jellyfin.nixosModules.default
-            hardware-nas
-            home-assistant
-            dawarich
-            forgejo
-            immich
-            llm
-            lyrion
-            paperless
-            scrobbler
-            scrutiny
-            sftpgo
-            site-root
-            speedtest
-            storyteller
-            jellyfin
-            transmission
-            tandoor
-            trek
-            warracker
-          ];
-        };
-      };
-      # Every machine evaluated with its real site settings, short of what is
+      inherit (import ./conf/hosts.nix modules) common hosts;
+      # Every host evaluated with its real site settings, short of what is
       # computed from all of them, for the facts one host's configuration
       # needs about the others.
-      machine-systems = nixpkgs.lib.mapAttrs
+      host-systems = nixpkgs.lib.mapAttrs
         (name: setup: (nixpkgs.lib.nixosSystem {
           system = "x86_64-linux";
           specialArgs = { inherit inputs site-lib; };
           modules = [ flake-utils-plus.nixosModules.autoGenFromInputs ] ++
-                    core-modules ++ setup.modules ++
-                    [ { site = machine-site name setup; } ];
+                    core-modules ++ common ++ setup.modules ++
+                    [ { site = host-site name setup; } ];
         }))
-        machines;
-      # every machine each app is enabled on, in machine order
-      global-app-hosts = nixpkgs.lib.zipAttrs (nixpkgs.lib.mapAttrsToList (machine: sys:
-        nixpkgs.lib.mapAttrs (_: _: machine)
+        hosts;
+      # every host each app is enabled on, in order
+      global-app-hosts = nixpkgs.lib.zipAttrs (nixpkgs.lib.mapAttrsToList (host: sys:
+        nixpkgs.lib.mapAttrs (_: _: host)
           (nixpkgs.lib.filterAttrs (_: conf: conf.enabled) sys.config.site.apps))
-        machine-systems);
+        host-systems);
       global-port-hosts = nixpkgs.lib.mapAttrs (_: listener:
-        nixpkgs.lib.filter (machine:
-          let services = machine-systems.${machine}.config.systemd.services;
+        nixpkgs.lib.filter (host:
+          let services = host-systems.${host}.config.systemd.services;
           in services ? ${listener.unit} && services.${listener.unit}.enable)
-          (builtins.attrNames machines))
+          (builtins.attrNames hosts))
         (nixpkgs.lib.filterAttrs (_: listener: listener.hosts == null)
-          (builtins.head (builtins.attrValues machine-systems)).config.site.ports);
-      global-enabled-apps = nixpkgs.lib.concatMapAttrs (machine: sys: nixpkgs.lib.mapAttrs (app: conf: {
+          (builtins.head (builtins.attrValues host-systems)).config.site.ports);
+      global-enabled-apps = nixpkgs.lib.concatMapAttrs (host: sys: nixpkgs.lib.mapAttrs (app: conf: {
           enabled = true;
-          host = machine;
+          inherit host;
           hosts = global-app-hosts.${app};
           serviceConfig = if conf.service == null then { } else sys.config.systemd.services.${conf.service}.serviceConfig;
         }) (nixpkgs.lib.filterAttrs (_: conf: conf.enabled) sys.config.site.apps))
-        machine-systems;
-      global-status-units = nixpkgs.lib.mapAttrs (_: sys: sys.config.site.status.units) machine-systems;
-      # The names each machine's Caddy serves, relative to the domain ("@" the
+        host-systems;
+      global-status-units = nixpkgs.lib.mapAttrs (_: sys: sys.config.site.status.units) host-systems;
+      # The names each host's Caddy serves, relative to the domain ("@" the
       # apex): a virtual host key may list several addresses, with a scheme or
       # port, and only those under the site domain are ours.
       global-served-names = nixpkgs.lib.mapAttrs (_: sys:
@@ -143,10 +86,10 @@
             (lib.splitString " " (lib.replaceStrings [ "," ] [ " " ] key));
         in lib.unique (lib.concatMap (key: lib.concatMap relative (addresses key))
           (lib.attrNames sys.config.services.caddy.virtualHosts)))
-        machine-systems;
-      # One machine's site settings, everything but what is computed across
-      # machines (global-enabled-apps, dns.served, status.fleet-units, ports).
-      machine-site = name: setup: {
+        host-systems;
+      # One host's site settings, everything but what is computed across
+      # hosts (global-enabled-apps, dns.served, status.fleet-units, ports).
+      host-site = name: setup: {
         server = (setup.server or { }) // { host = name; };
         apps = setup.apps or { };
       };
@@ -171,27 +114,22 @@
 
       hosts = (builtins.mapAttrs
         (name: setup: {
-          specialArgs = { inherit site-lib; };
-          modules = core-modules ++ setup.modules ++ [ ({ config, ... }: {
-            assertions = [ {
-              assertion = nixpkgs.lib.sort (a: b: a < b) config.site.hosts == builtins.attrNames machines;
-              message = "flake.nix builds ${toString (builtins.attrNames machines)}, but site.nix names the hosts ${toString config.site.hosts}";
-            } ];
-          }) {
+          specialArgs = { inherit inputs site-lib; };
+          modules = core-modules ++ common ++ setup.modules ++ [ {
             # flake-utils-plus hands every host one shared nixpkgs, which ignores
             # the host's nixpkgs.config; use the instance built with it instead.
-            nixpkgs.pkgs = nixpkgs.lib.mkForce machine-systems.${name}.pkgs;
+            nixpkgs.pkgs = nixpkgs.lib.mkForce host-systems.${name}.pkgs;
             nixpkgs.config = nixpkgs.lib.mkForce { };
-            site = nixpkgs.lib.recursiveUpdate (machine-site name setup) {
+            site = nixpkgs.lib.recursiveUpdate (host-site name setup) {
               apps = nixpkgs.lib.recursiveUpdate global-enabled-apps
-                (machine-site name setup).apps;
+                (host-site name setup).apps;
               dns.served = global-served-names;
               status.fleet-units = global-status-units;
               ports = nixpkgs.lib.mapAttrs (_: hosts: { inherit hosts; }) global-port-hosts;
             };
-          }];
+          } ];
         })
-        machines);
+        hosts);
 
       deploy.nodes = (builtins.mapAttrs
         (name: _: {
@@ -205,7 +143,7 @@
             user = "root";
           };
         })
-        machines);
+        hosts);
 
       outputsBuilder = (channels: {
         devShells.default = channels.nixpkgs.mkShell {

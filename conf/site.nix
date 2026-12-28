@@ -1,10 +1,7 @@
-# Everything particular to this site; the apps and modules stay generic
 {
-  hosts = [ "centrosome" "golgi" "nucleus" ];
   domain = "tecosaur.net";
   ha.preference = [ "nucleus" "golgi" ];
   meilisearch.host = "nucleus";
-  # mail's records are apps/mail/stalwart.nix's
   dns.records = [
     { name = "ssh"; type = "CNAME"; value = "golgi.hosts.tecosaur.net."; }
   ];

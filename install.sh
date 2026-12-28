@@ -116,28 +116,32 @@ function interactive_join_tailnet() {
 # enough to boot, be reached and be deployed to. Without site.hosts nothing is any host's, so
 # it holds no secrets.
 function write_minimal_flake() {
-    local hardware
-    hardware="$(sed -n "/^ *$sysname = {/,/^        };/p" "$scriptdir/flake.nix" | grep -om1 'hardware-[a-z0-9-]*')" ||
-        { gum log --level=error "No hardware- module among ${sysname}'s in flake.nix"; exit 1; }
     minimal_flake="$(mktemp -d)"
     {
         echo "{ inputs.conf.url = \"git+file://$scriptdir\";"
-        echo "  outputs = { conf, ... }: let name = \"$sysname\"; hardware = \"$hardware\";"
+        echo "  outputs = { conf, ... }: let name = \"$sysname\";"
         cat <<'EOF'
     inherit (conf.inputs) nixpkgs agenix flake-utils-plus;
+    inherit (nixpkgs) lib;
     full = conf.nixosConfigurations.${name};
-    site-lib = import "${conf}/site/lib.nix" { inherit (nixpkgs) lib; };
+    site-lib = import "${conf}/site/lib.nix" { inherit lib; };
+    # As the full flake names them, by path so that the hardware's can be told
+    modules = lib.listToAttrs (lib.concatMap (root: map (entry:
+      lib.nameValuePair (lib.removeSuffix ".nix" entry) "${root}/${entry}")
+      (lib.attrNames (builtins.readDir root))) [ "${conf}/apps" "${conf}/modules" ]);
+    hardware = lib.filter (module: lib.isString module && lib.hasPrefix "hardware-" (baseNameOf module))
+      (import "${conf}/conf/hosts.nix" modules).hosts.${name}.modules;
   in {
-    nixosConfigurations.${name} = nixpkgs.lib.nixosSystem {
+    nixosConfigurations.${name} = lib.nixosSystem {
       system = "x86_64-linux";
       specialArgs = { inputs = conf.inputs // { self = conf; }; inherit site-lib; };
-      modules = site-lib.site-modules [ "${conf}/apps" "${conf}/modules" ] ++ [
+      modules = site-lib.site-modules [ "${conf}/apps" "${conf}/modules" ] ++
+        (if hardware == [ ] then throw "conf/hosts.nix gives ${name} no hardware- module; add the one for its machine" else hardware) ++ [
         agenix.nixosModules.default
         flake-utils-plus.nixosModules.autoGenFromInputs
         "${conf}/site"
         "${conf}/modules/system"
         "${conf}/modules/tailscale"
-        "${conf}/modules/${hardware}.nix"
         {
           networking.hostName = name;
           site = {

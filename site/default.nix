@@ -18,9 +18,9 @@ in {
       default = [ ];
       example = [ "golgi" "nucleus" ];
       description = ''
-        Every machine in the site, this one included. A host's mesh address is
-        derived from its name alone (see site.mesh.subnet), so naming a machine
-        here is all it takes to place it on the mesh.
+        Every host in the site, this one included: those in conf/hosts.nix. A
+        host's mesh address is derived from its name alone (see
+        site.mesh.subnet), so it needs no more than that to join the mesh.
       '';
     };
     mesh = {
