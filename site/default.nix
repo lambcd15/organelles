@@ -56,9 +56,13 @@ in {
     };
     dns = {
       provider = lib.mkOption {
-        type = lib.types.enum [ "bunny" "cloudflare" ];
+        type = lib.types.enum [ "bunny" "cloudflare" "tailscale" ];
         default = "bunny";
-        description = "Who hosts the domain's DNS zone";
+        description = ''
+          Who hosts the domain's DNS zone. With tailscale there is none: the
+          domain is a tailnet's own name, such as tail1234.ts.net, and apps are
+          served in it alone (see modules/tailscale/serve.nix).
+        '';
       };
       key = lib.mkOption {
         type = lib.types.attrs;
