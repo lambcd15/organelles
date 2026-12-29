@@ -1,0 +1,21 @@
+name: Nix
+description: Install Nix and set up the binary cache, if configured
+
+inputs:
+  cachix-token:
+    description: Token for uploading to the cache; not available to pull requests from forks
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - uses: cachix/install-nix-action@v32
+      with:
+        extra_nix_config: |
+          sandbox = relaxed
+          accept-flake-config = true
+    - if: env.CACHE != ''
+      uses: cachix/cachix-action@v18
+      with:
+        name: ${{ env.CACHE }}
+        authToken: ${{ inputs.cachix-token }}

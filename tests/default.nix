@@ -20,6 +20,19 @@ in rec {
   };
   stories = lib.mapAttrs (name: written: story ({ inherit name; } // written)) written-stories
     // { installer = import ./installer { inherit pkgs inputs mkSite; }; };
+  # Creates the workflow's matrix. The hash changes when anything a story depends on changes
+  choose = pkgs.writeShellApplication {
+    name = "choose";
+    runtimeInputs = [ pkgs.jq ];
+    text = ''
+      stories=${lib.escapeShellArg (builtins.toJSON (lib.mapAttrsToList (name: story: { inherit name; large = story.large or false; every-push = story.every-push or false; }) (written-stories // { installer = { }; })))}
+      jq -c --arg wanted "$*" '($wanted | split(" ")) as $names | if ($names - ["all", "every-push"] - map(.name)) != [] then error("no such story: \($names - map(.name))") else .[] end | select($wanted == "all" or (."every-push" and $wanted == "every-push") or (.name | IN($names[])))' <<<"$stories" |
+        while read -r story; do
+          drv=$(nix eval --raw ".#tests.stories.$(jq -r .name <<<"$story").drvPath")
+          jq -c --arg hash "$(basename "$drv" | cut -c-32)" '{ name, large, $hash }' <<<"$story"
+        done | jq -cs . | sed 's/^/stories=/'
+    '';
+  };
   # Run after pushing a release
   mark-release = pkgs.writeShellScriptBin "mark-release" "${lib.getExe pkgs.git} rev-parse HEAD > tests/previous-release";
   # Evaluated in separate processes, as a hosted runner lacks the memory to do it in one
