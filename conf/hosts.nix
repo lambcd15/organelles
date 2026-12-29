@@ -15,10 +15,12 @@ modules: with modules; {
         lldap
         # beszel-hub
         data-mounts
+        drive-health
         front-screen
         hardware-nas
         home-assistant
         immich
+        notify
         sftpgo
       ];
     };

@@ -39,6 +39,7 @@
     };
   };
   front-screen.time-zone = "Australia/Perth";
+  drive-health.report-at = "Mon 07:00 Australia/Perth";
   accent = {
     primary = "#F55927";
     secondary = "#039AEB";
