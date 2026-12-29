@@ -38,6 +38,7 @@
       # ];
     };
   };
+  front-screen.time-zone = "Australia/Perth";
   accent = {
     primary = "#F55927";
     secondary = "#039AEB";
