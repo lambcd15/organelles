@@ -18,7 +18,8 @@ let
   # connect tries the next, and one answered as down or starting passes that instance over for
   # a while, after relaying that answer.
   # The dial timeout bounds what an unreachable host costs, and the try duration rides out a
-  # changeover, when every instance may refuse for a few seconds.
+  # changeover, when every instance may refuse for a few seconds. Idle
+  # connections are closed quickly, as requests on a connection to a lost host hang.
   failover = ''
     lb_policy first
     lb_try_duration 15s
@@ -26,6 +27,7 @@ let
     unhealthy_status 502 503 504
     transport http {
         dial_timeout 2s
+        keepalive 5s
     }
   '';
   # An app's instances: this host's first, unless it prefers the primary, then in preference order
