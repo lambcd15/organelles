@@ -1,4 +1,4 @@
-{ config, lib, pkgs, ... }:
+{ config, lib, pkgs, site-lib, ... }:
 
 # Mail bodies live in the primary Garage, and the overflow cluster keeps what the primary
 # cannot take while it is down. No host runs both. A meshed cluster's node keys are
@@ -13,9 +13,8 @@ let
   region = "garage";
   inherit (config.site.mail) storage;
   ports = config.site.apps.mail.ports;
-  keys = ../../secrets/keys;
   address = host: config.site.mesh.addresses.${host};
-  sidecar = name: lib.removeSuffix "\n" (builtins.readFile (keys + "/${name}"));
+  sidecar = name: site-lib.read-companion "keys/${name}";
   node-id = host: sidecar "garage-node-${host}.pub";
   cluster-of = capacity-bytes: {
     inherit capacity-bytes;
@@ -56,7 +55,7 @@ let
     key="$CREDENTIALS_DIRECTORY/garage-node-${this-host}"
     public=$(base64 -d "$key" | tail -c 32 | od -An -tx1 -v | tr -d ' \n')
     if [ "$public" != ${node-id this-host} ]; then
-      echo "garage: keys/garage-node-${this-host}.age does not hold the key keys/garage-node-${this-host}.pub names; regenerate both with init-keys.sh" >&2
+      echo "garage: keys/garage-node-${this-host}.age does not hold the key keys/garage-node-${this-host}.pub names; regenerate both with nix run .#secrets -- keys" >&2
       exit 1
     fi
     umask 077
@@ -208,7 +207,7 @@ in {
         wantedBy = [ "timers.target" ];
         restartTriggers = [ setup ];
         timerConfig = {
-          OnActiveSec = "30s";
+          OnActiveSec = if is-meshed then "30s" else "1s";
           OnBootSec = "1min";
           OnUnitInactiveSec = "5min";
         };

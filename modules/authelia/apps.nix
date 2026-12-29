@@ -6,7 +6,7 @@ let
   inherit (config.site) domain;
   apps = lib.filterAttrs (_: app: app.enabled) config.site.apps;
   id-of = app: lib.toLower (lib.replaceStrings [ " " ] [ "-" ] app.name);
-  digest = id: lib.removeSuffix "\n" (builtins.readFile (../../secrets/oidc + "/${id}-hash.txt"));
+  digest = id: site-lib.read-companion "oidc/${id}-hash.txt";
   policy = app: let
     inherit (app.auth.policy) users admins;
     admin-group = lib.optional (app.groups.admin != null) "group:${app.groups.admin}";
@@ -41,13 +41,28 @@ let
       subject = if subject != null then subject else map (group: "group:${group}") (site-lib.groups-of app); }
     { inherit (app) domain; policy = "deny"; }
   ];
+  # Authelia rejects an empty client list
+  has-clients = lib.any (app: app.auth.clients != { }) (lib.attrValues apps);
 in {
+  services.authelia.instances.main.secrets = let inherit (config.site.apps.authelia) secrets; in lib.mkIf has-clients {
+    oidcHmacSecretFile = secrets.oidc-hmac.decrypted;
+    oidcIssuerPrivateKeyFile = secrets."oidc-issuer.pem".decrypted;
+  };
   services.authelia.instances.main.settings = {
-    identity_providers.oidc = {
-      authorization_policies = lib.mapAttrs' (_: app: lib.nameValuePair (id-of app) (policy app))
+    identity_providers = lib.mkIf has-clients { oidc = {
+      cors = {
+        endpoints = [ "authorization" "token" "revocation" "introspection" "userinfo" ];
+        allowed_origins_from_client_redirect_uris = true;
+      };
+      authorization_policies = {
+        default = {
+          default_policy = "one_factor";
+          rules = [ { policy = "deny"; subject = "group:lldap_strict_readonly"; } ];
+        };
+      } // lib.mapAttrs' (_: app: lib.nameValuePair (id-of app) (policy app))
         (lib.filterAttrs (_: app: app.auth.policy != null) apps);
       clients = lib.concatLists (lib.mapAttrsToList (_: app: lib.mapAttrsToList (client app) app.auth.clients) apps);
-    };
+    }; };
     access_control.rules = [ { inherit domain; policy = "one_factor"; } ]
       ++ lib.concatLists (lib.mapAttrsToList (_: access) (lib.filterAttrs (_: app: app.auth.access != null) apps));
   };

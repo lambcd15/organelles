@@ -4,6 +4,8 @@ let
   assets-pkg = pkgs.callPackage ./assets.nix {
     primary = config.site.accent.primary;
     secondary = config.site.accent.secondary;
+    inherit (config.site) logo;
+    inherit (site-lib) modules-by-name;
   };
 in {
   imports = [ ./network.nix ./secrets.nix ];
@@ -18,9 +20,9 @@ in {
       default = [ ];
       example = [ "golgi" "nucleus" ];
       description = ''
-        Every machine in the site, this one included. A host's mesh address is
-        derived from its name alone (see site.mesh.subnet), so naming a machine
-        here is all it takes to place it on the mesh.
+        Every host in the site, this one included: those in conf/hosts.nix. A
+        host's mesh address is derived from its name alone (see
+        site.mesh.subnet), so it needs no more than that to join the mesh.
       '';
     };
     mesh = {
@@ -67,7 +69,9 @@ in {
       key = lib.mkOption {
         type = lib.types.attrs;
         readOnly = true;
-        default = config.site.secrets."${config.site.dns.provider}-dns-key";
+        default = if config.site.dns.provider == "tailscale"
+          then throw "site.dns.provider is tailscale, which does not support adding DNS records, as hosted mail requires; use a domain with another provider"
+          else config.site.secrets."${config.site.dns.provider}-dns-key";
         defaultText = lib.literalMD "the `<provider>-dns-key` secret";
         description = "The provider's API key, as a declared secret";
       };
@@ -201,6 +205,26 @@ in {
         description = "Secondary accent color in hex format";
       };
     };
+    logo = {
+      main = lib.mkOption {
+        type = lib.types.path;
+        default = ./logo.svg;
+        defaultText = lib.literalMD "a plain one in the accent colours";
+        description = "The site's logo, an SVG, for its home page, status page and Forgejo";
+      };
+      monochrome = lib.mkOption {
+        type = lib.types.path;
+        default = config.site.logo.main;
+        defaultText = lib.literalExpression "config.site.logo.main";
+        description = "The logo for where one in colour would stand out, such as the sign-in page";
+      };
+      favicon = lib.mkOption {
+        type = lib.types.path;
+        default = config.site.logo.main;
+        defaultText = lib.literalExpression "config.site.logo.main";
+        description = "The logo drawn to be legible at 16 pixels";
+      };
+    };
     assets = lib.mkPackageOption { site-assets = assets-pkg; } "site-assets" { };
     server = {
       admin = {
@@ -230,6 +254,16 @@ in {
         default = "";
         description = "IPv6 address for the server";
       };
+      deploy-address = lib.mkOption {
+        type = lib.types.str;
+        default = with config.site; "${server.host}.${dns.host-domain}.${domain}";
+        defaultText = lib.literalMD "the host's own DNS name";
+        example = "100.101.102.103";
+        description = ''
+          The name or address deploy-rs reaches this host at: its address, where
+          it has no DNS record yet or is only on a tailnet.
+        '';
+      };
     };
   };
 
@@ -237,11 +271,12 @@ in {
     site.apps = lib.mapAttrs (name: _: let
       app = config.site.apps.${name};
       domain = "${app.subdomain}.${config.site.domain}";
+      client-hosts = lib.optionals (lib.isAttrs app.clients) (lib.concatLists (lib.attrValues app.clients));
     in {
       inherit domain;
       url = "https://${domain}";
       # every host's Caddy proxies to each instance
-      exposure = lib.mkOptionDefault (if lib.length app.hosts > 1 then "mesh" else "local");
+      exposure = lib.mkOptionDefault (if lib.length app.hosts > 1 || lib.subtractLists app.hosts client-hosts != [ ] then "mesh" else "local");
     }) options.site.apps;
     site.ports.wireguard = site-lib.public 51820 "systemd-networkd" // { protocols = [ "udp" ]; };
     # each host's mesh key, for it alone, readable by networkd as systemd.netdev(5) asks
@@ -259,6 +294,13 @@ in {
       message = "site.apps: ${lib.concatStringsSep "; " (lib.mapAttrsToList (subdomain: claimants:
         "subdomain ${subdomain} claimed by ${lib.concatMapStringsSep ", " (claim: claim.name) claimants}") contested)}; "
         + "subdomains share one domain, so give one of them a distinct name in its site.nix";
-    } ];
+    } (let
+      inherit (config.site) domain;
+      full = lib.filter (record: record.name == domain || lib.hasSuffix ".${domain}" record.name) config.site.dns.records;
+    in {
+      assertion = full == [ ];
+      message = "site.dns.records: ${lib.concatMapStringsSep ", " (record: record.name) full} should be relative to ${domain}, "
+        + "such as www for www.${domain}, and @ for the domain itself";
+    }) ];
   };
 }
