@@ -32,7 +32,7 @@ let
   instances = app: let
     hosts = lib.unique (lib.optional (!app.prefersPrimary && lib.elem this-host app.hosts) this-host
       ++ lib.filter (host: lib.elem host app.hosts) databases.hosts ++ app.hosts);
-  in if lib.length hosts < 2 then [ ":${toString app.port}" ]
+  in if lib.all (host: host == this-host) hosts then [ ":${toString app.port}" ]
     else map (host: "${host}.internal:${toString app.port}") hosts;
   balancing = upstreams: lib.optionalString (lib.length upstreams > 1) failover;
   proxy-to = upstreams: ''
@@ -107,20 +107,12 @@ in {
         '';
       # A Caddy snippet that can be imported to enable Authelia in front of a service
       # Taken from https://www.authelia.com/integration/proxies/caddy/#subdomain
-      extraConfig = if config.services.authelia.instances.main.enable or false then ''
+      extraConfig = ''
           (auth) {
               forward_auth ${authelia.to} {
                   uri /api/authz/forward-auth
                   copy_headers Remote-User Remote-Groups Remote-Email Remote-Name
                   ${authelia.balancing}
-              }
-          }
-        '' else ''
-          (auth) {
-              forward_auth ${config.site.apps.authelia.url} {
-                  header_up Host  {upstream_hostport}
-                  uri /api/authz/forward-auth?rd=${config.site.apps.authelia.url}
-                  copy_headers Remote-User Remote-Groups Remote-Email Remote-Name
               }
           }
         '';
