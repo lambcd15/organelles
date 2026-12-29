@@ -74,7 +74,7 @@ in rec {
     };
     lone-tailnet = site-of {
       hosts.alpha = sign-in ++ [ "sftpgo" ];
-      settings = dns "tailscale" // { domain = "tail1234.ts.net"; };
+      settings = dns "tailscale" // { domain = "tail1234.ts.net"; tailnet.shared-apps = [ "sftpgo" ]; };
     };
     lone-tailnet-relayed = site-of {
       hosts.alpha = sign-in ++ [ "memos" ];
