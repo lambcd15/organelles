@@ -30,7 +30,7 @@ in {
       systemd.services = lib.genAttrs trackers (_: { serviceConfig.EnvironmentFile = "-${databases.servers.primary-env}"; });
     }
     # Postgres authenticates a client over the mesh by asking its host who holds the connection
-    (lib.mkIf (lib.any (lib.elem this-host) (lib.attrValues config.site.ports.postgres.clients)) {
+    (lib.mkIf (lib.elem this-host config.site.ports.ident.hosts) {
       services.oidentd.enable = true;
       systemd.services.oidentd.script = lib.mkForce "${pkgs.oidentd}/sbin/oidentd -u oidentd -g nogroup -a ${address this-host}";
     })

@@ -77,8 +77,9 @@ in {
         # MACHINE_LEARNING_DEVICE_IDS = "0";
         MACHINE_LEARNING_MODEL_TTL = "0"; # Never expire
         MACHINE_LEARNING_MODEL_REVISION = "v2";
-        MACHINE_LEARNING_PRELOAD__CLIP__VISUAL = if clip.enabled then clip.modelName else "";
-        MACHINE_LEARNING_PRELOAD__CLIP__TEXTUAL = if clip.enabled then clip.modelName else "";
+      } // lib.optionalAttrs clip.enabled {
+        MACHINE_LEARNING_PRELOAD__CLIP__VISUAL = clip.modelName;
+        MACHINE_LEARNING_PRELOAD__CLIP__TEXTUAL = clip.modelName;
       };
     };
     accelerationDevices = null;

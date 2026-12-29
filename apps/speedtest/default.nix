@@ -22,6 +22,10 @@ in {
     };
   };
 
+  # The server would not start if this download failed
+  systemd.services.librespeed.serviceConfig.ExecStartPre =
+    lib.mkForce "-${lib.getExe config.services.librespeed.package} --update-ipdb";
+
   services.caddy.virtualHosts.${app.domain}.extraConfig =
     ''
     import auth

@@ -22,6 +22,7 @@ let
       lib.elem this-host (hosts-of entry)
       && (!entry.secret.optional || builtins.pathExists entry.secret.file))
     all-secrets);
+  missing = map (secret: secret.path) (lib.filter (secret: !builtins.pathExists secret.file) installed);
   units-here = secret: if lib.isList secret.units then secret.units
     else lib.attrNames (lib.filterAttrs (_: hosts: lib.elem this-host hosts) secret.units);
 in {
@@ -49,20 +50,43 @@ in {
       description = ''
         The paths in `secret-files` that a running app or some host uses, with
         those installed nowhere, as entered in the app by hand, and optional
-        ones without a file: what the scripts under secrets/ offer to make.
+        ones without a file: what `nix run .#secrets` offers to make.
         Known only in the flake's final evaluation, which says where apps run.
       '';
     };
   };
 
   config = {
+    # only thrown when a file is read, as the secrets tool needs the names first
     age.secrets = lib.listToAttrs (map (secret: lib.nameValuePair secret.file-name {
-      inherit (secret) file owner group mode;
+      inherit (secret) owner group mode;
+      file = lib.throwIf (missing != [ ])
+        ("${this-host} needs secrets that do not exist: ${lib.concatMapStringsSep ", " (path: "secrets/${path}") missing}; "
+          + "create them with `nix run .#secrets`, then `git add secrets`")
+        secret.file;
     }) installed);
 
     systemd.services = lib.mkMerge (lib.concatMap (secret: map (unit: {
       ${unit}.serviceConfig.LoadCredential = [ "${secret.credential-name}:${secret.decrypted}" ];
     }) (units-here secret)) installed);
+
+    # agenix only warns, but the switch hangs without the mesh key
+    system.preSwitchChecks.secrets = ''
+      identities=()
+      for key in ${lib.escapeShellArgs config.age.identityPaths}; do
+        [ ! -r "$key" ] || identities+=(--identity "$key")
+      done
+      unreadable=""
+      for secret in ${lib.escapeShellArgs (map (secret: "${config.age.secrets.${secret.file-name}.file}:secrets/${secret.path}") installed)}; do
+        ${config.age.ageBin} --decrypt "''${identities[@]}" --output /dev/null "''${secret%%:*}" 2>/dev/null || unreadable+=" ''${secret#*:}"
+      done
+      if [ -n "$unreadable" ]; then
+        echo "${this-host} cannot decrypt$unreadable. Check that secrets/recipients.nix has its SSH host key:"
+        cat ${lib.escapeShellArgs (map (key: "${key}.pub") config.age.identityPaths)} 2>/dev/null || true
+        echo "Then re-encrypt the secrets with \`nix run .#secrets -- agenix -r\` and commit them."
+        exit 1
+      fi
+    '';
 
     assertions = map (secret: {
       assertion = secret.recipients == null || lib.elem this-host secret.recipients;

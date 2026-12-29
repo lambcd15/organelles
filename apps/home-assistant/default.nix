@@ -39,6 +39,7 @@ in {
   '';
 
   systemd.tmpfiles.rules = [
+    "d ${ha-state} 0750 hass hass -"
     "L+ ${config.services.home-assistant.configDir}/secrets.yaml - - - - ${app.secrets.secrets.decrypted}"
   ];
 

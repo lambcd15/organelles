@@ -13,7 +13,7 @@ in {
   services.vikunja = {
     enable = true;
     package = pkgs.callPackage ./package.nix {
-      vikunja-assets = vikunja-assets;
+      inherit vikunja-assets;
     };
     frontendScheme = "https";
     frontendHostname = app.domain;

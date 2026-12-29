@@ -4,6 +4,7 @@ let
   authelia = config.site.apps.authelia;
   authelia-port = authelia.port;
   authelia-user = "authelia";
+  lldap = config.site.apps.lldap;
   inherit (config.site) databases ports;
   inherit (config.site.ha) voters;
   this-host = config.site.server.host;
@@ -29,6 +30,11 @@ in {
 
   site.apps.authelia.enabled = true;
 
+  assertions = [ {
+    assertion = lldap.enabled;
+    message = "authelia: LLDAP is required, but no host runs it; add the lldap module to the same host";
+  } ];
+
   services.authelia.instances.main = {
     enable = true;
     user = authelia-user;
@@ -36,8 +42,6 @@ in {
     # loaded as credentials by the authelia module itself
     secrets = let secrets = authelia.secrets; in {
       jwtSecretFile = secrets.jwt.decrypted;
-      oidcHmacSecretFile = secrets.oidc-hmac.decrypted;
-      oidcIssuerPrivateKeyFile = secrets."oidc-issuer.pem".decrypted;
       sessionSecretFile = secrets.session.decrypted;
       storageEncryptionKeyFile = secrets.storage.decrypted;
     };
@@ -104,13 +108,13 @@ in {
         };
       };
       authentication_backend.ldap = {
-        address = "ldap://{{ env \"DB_SERVING\" }}.internal:${toString config.services.lldap.settings.ldap_port}";
-        base_dn = config.services.lldap.settings.ldap_base_dn;
+        address = "ldap://{{ env \"DB_SERVING\" }}.internal:${toString lldap.ports.ldap.port}";
+        base_dn = lldap.base-dn;
         users_filter = "(&({username_attribute}={input})(objectClass=person))";
         groups_filter = "(member={dn})";
         # From the base, the group filter would reach users too, whose missing member LLDAP warns of
         additional_groups_dn = "ou=groups";
-        user = "uid=${config.services.lldap.settings.ldap_user_dn},ou=people,${config.services.lldap.settings.ldap_base_dn}";
+        user = "uid=${lldap.admin-user},ou=people,${lldap.base-dn}";
       };
       storage.postgres = {
         address = lib.head postgres;
@@ -129,21 +133,6 @@ in {
         # over loopback
         disable_require_tls = true;
         disable_starttls = true;
-      };
-      identity_providers.oidc = {
-        cors = {
-          endpoints = [ "authorization" "token" "revocation" "introspection" "userinfo" ];
-          allowed_origins_from_client_redirect_uris = true;
-        };
-        authorization_policies.default = {
-          default_policy = "one_factor";
-          rules = [
-            {
-              policy = "deny";
-              subject = "group:lldap_strict_readonly";
-            }
-          ];
-        };
       };
       # Necessary for Caddy integration
       # See https://www.authelia.com/integration/proxies/caddy/#implementation
@@ -164,12 +153,22 @@ in {
 
   systemd.services.authelia-main = {
     after = [ "lldap.service" ];
-    # its LDAP check at startup is fatal, and LLDAP may still be starting
-    serviceConfig.ExecStartPre = lib.mkBefore [
-      (pkgs.writeShellScript "authelia-await-ldap" ''
-        until (: </dev/tcp/"$DB_SERVING".internal/${toString config.services.lldap.settings.ldap_port}) 2>/dev/null; do sleep 1; done
-      '')
-    ];
+    serviceConfig = {
+      RuntimeDirectory = "authelia-main";
+      EnvironmentFile = [ "-%t/authelia-main/environment" ];
+      ExecStartPre = lib.mkBefore [
+        # its LDAP check at startup is fatal, and LLDAP may still be starting
+        (pkgs.writeShellScript "authelia-await-ldap" ''
+          until (: </dev/tcp/"$DB_SERVING".internal/${toString lldap.ports.ldap.port}) 2>/dev/null; do sleep 1; done
+        '')
+        # failing to download the FIDO metadata is also fatal; use HEAD, as repeated downloads are refused
+        (pkgs.writeShellScript "authelia-check-metadata" ''
+          ${lib.getExe' pkgs.coreutils "timeout"} 5 ${lib.getExe pkgs.curl} -sfIL -o /dev/null --retry 5 --retry-delay 1 https://mds.fidoalliance.org && exit
+          echo "could not download the FIDO metadata; passkeys will not be checked against it until the next start"
+          echo AUTHELIA_WEBAUTHN_METADATA_ENABLED=false > "$RUNTIME_DIRECTORY/environment"
+        '')
+      ];
+    };
   };
 
   users.users.${authelia-user} = {

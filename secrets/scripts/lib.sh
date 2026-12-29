@@ -1,19 +1,12 @@
 # Shared helpers for the secret generators. Sourced, not executed.
 #
-# Which secrets exist comes from secrets.nix's rules, derived from the declarations,
-# and who they are encrypted to from recipients.nix.
+# site/secrets-tool.nix gives the site's secrets, and the rules agenix finds their recipients in,
+# both from the declarations. The files are those of the repository this is run in.
 
-: "${rules:?lib.sh: \$rules must name a secrets.nix}"
+: "${SITE_SECRETS:?run this as nix run .#secrets, or secrets/make.sh}"
 : "${tool_name:=secrets}"
 
 readonly secrets_pid=$$
-readonly recipients_file="$(dirname "$rules")/recipients.nix"
-# agenix deprecates finding a file of this name by itself
-export AGENIX_RULES
-AGENIX_RULES="$(realpath "$rules")"
-readonly manifest="$(dirname "$rules")/../site/manifest.nix"
-
-declare -a recipients=() # the admin, then each host
 
 readonly colour_present=$'\e[32m'
 readonly colour_absent=$'\e[31m'
@@ -30,56 +23,54 @@ function die() {
     exit 1
 }
 
-# Runs a command, less the warnings Nix emits about the invoking environment rather
-# than about the run itself: an unset locale, and nix.conf settings and
-# features this version does not know. Anything else on stderr is passed through.
-function quiet() {
-    local status
-    { "$@" 2>&1 1>&3 |
-        grep -vE 'setlocale: LC_ALL|^warning: unknown (setting|experimental feature)' >&2
-      status=${PIPESTATUS[0]}
-    } 3>&1
-    return "$status"
-}
+secrets_dir="$(git rev-parse --show-toplevel)/secrets" || die "not in a site's repository; run this from inside it"
+readonly secrets_dir
+readonly keys_dir="$secrets_dir/keys"
+readonly recipients_file="$secrets_dir/recipients.nix"
+cmp -s "$recipients_file" "$SITE_RECIPIENTS" ||
+    die "$recipients_file is not the one of the site this was built for; run it from inside that site's repository"
 
-# Every `<path>.age` the declarations name, sorted.
+# Every declared secret's path matching a pattern, which may be none.
 function declared_secrets() {
-    quiet nix-instantiate --eval --strict --json -E "builtins.attrNames (import $(realpath "$rules"))" |
-        jq -r '.[]'
+    jq -r 'keys[]' "$SITE_SECRETS" | grep "$1" || true
 }
 
-# Sets SECRETS_IN_USE to the declared secrets some host uses, a line each. Exported, as
-# make.sh's scripts all want it and evaluating the flake is slow.
-function load_used_secrets() {
-    [ -z "${SECRETS_IN_USE-}" ] || return 0
-    SECRETS_IN_USE="$(quiet nix eval --raw --accept-flake-config \
-        "$(realpath "$(dirname "$rules")/..")#nixosConfigurations" --apply \
-        'systems: builtins.concatStringsSep "\n" (builtins.head (builtins.attrValues systems)).config.site.secrets-in-use' | sort)" ||
-        die "could not evaluate the flake for the secrets its hosts use; it only sees files git tracks, so git add any new ones"
-    export SECRETS_IN_USE
+# Those of them a host uses.
+function used_secrets() {
+    jq -r 'to_entries[] | select(.value.used).key' "$SITE_SECRETS" | grep "$1" || true
 }
 
 # `<name>:<generator>` for every key in use that the scripts generate.
 function generated_keys() {
-    quiet nix-instantiate --eval --strict --json -E "
-      let inherit (import $(realpath "$manifest")) site; in
-      builtins.filter (s: s != null) (builtins.attrValues (builtins.mapAttrs (path: secret:
-        if secret.kind == \"key\" && secret.generate != null
-        then builtins.replaceStrings [ \"keys/\" \".age\" ] [ \"\" \"\" ] path + \":\" + secret.generate
-        else null)
-        site.secret-files))" | jq -r '.[]' |
-        while IFS=: read -r name kind; do ! grep -qxF "keys/$name.age" <<<"$SECRETS_IN_USE" || echo "$name:$kind"; done
+    jq -r 'to_entries[] | select(.value.used and .value.generate != null)
+        | "\(.key | ltrimstr("keys/") | rtrimstr(".age")):\(.value.generate)"' "$SITE_SECRETS"
 }
 
-# `<path>\t<description>` for every secret that gives one. Evaluated rather than
-# parsed: the rules are Nix, and agenix ignores the attribute either way.
-function secret_descriptions() {
-    quiet nix eval --raw --impure --expr "
-      let rules = import (/. + \"$(realpath "$rules")\");
-      in builtins.concatStringsSep \"\n\" (builtins.filter (s: s != \"\")
-        (builtins.attrValues (builtins.mapAttrs
-          (name: v: if v ? description then name + \"\t\" + v.description else \"\")
-          rules)))"
+function secret_description() {
+    jq -r --arg path "$1" '.[$path].description' "$SITE_SECRETS"
+}
+
+# agenix works in its rules' folder, so give it one with those and links to the secrets.
+function site_agenix() (
+    dir="$(mktemp -d)"
+    trap 'rm -r "$dir"' EXIT
+    for kind in credentials keys oidc passwords; do
+        mkdir -p "$secrets_dir/$kind"
+        ln -s "$secrets_dir/$kind" "$dir/$kind"
+    done
+    ln -s "$SITE_RULES" "$dir/agenix-rules.nix"
+    # Its own Nix, reading only the rules, would warn of any newer setting in this machine's nix.conf
+    NIX_CONF_DIR="$dir" NIX_USER_CONF_FILES=/dev/null NIX_CONFIG="" \
+        AGENIX_RULES="$dir/agenix-rules.nix" agenix "$@"
+)
+
+# Encrypts stdin to a declared secret's recipients. At the end of a pipe a failure ends only this,
+# so callers exit on it themselves.
+function encrypt_secret() {
+    declared_secrets . | grep -qxF "$1" ||
+        die "$1 is not declared; declare it in the site.nix of the app or module that uses it (site.secrets)," \
+            "and git add that if it is new"
+    site_agenix -e "$1" || die "agenix failed to encrypt $1"
 }
 
 # A secret typed at the terminal, echoed as asterisks so its length is visible
@@ -110,12 +101,6 @@ function read_secret() {
     printf '%s' "$value"
 }
 
-# `name = "ssh-..."` in recipients.nix is a recipient's key.
-function read_recipients() {
-    mapfile -t recipients < <(sed -n 's/^[[:space:]]*\([a-zA-Z_][a-zA-Z0-9_-]*\)[[:space:]]*=[[:space:]]*"ssh-.*/\1/p' "$recipients_file")
-    [ ${#recipients[@]} -gt 0 ] || die "no recipient keys found in $recipients_file"
-}
-
 # Matched on the key body alone: the trailing comment is free text.
 function local_binding() {
     local pub body binding
@@ -129,25 +114,8 @@ function local_binding() {
     done
 }
 
-# A secret must be declared before agenix can encrypt it: secrets.nix finds its
-# recipients from the declaration.
-function register_secret() {
-    local file="$1"
-    declared_secrets | grep -qxF "$file" ||
-        die "$file is not declared; declare it in the site.nix of the app or module" \
-            "that uses it (site.secrets), so secrets.nix knows whom to encrypt it to"
-}
-
-# Every recipient key but this machine's, which is the workstation these are
-# run from. Generators encrypt to a node plus the workstation, so mistaking one
-# for the other would put node keys where they do not belong.
-function node_names() {
-    local self recipient
-    self="$(local_binding)"
-    [ -n "$self" ] ||
-        die "no ~/.ssh/id_*.pub is a recipient in $recipients_file, so the machines" \
-            "cannot be told apart from the workstation running this"
-    for recipient in "${recipients[@]}"; do
-        [ "$recipient" = "$self" ] || printf '%s\n' "$recipient"
-    done
+function warn_undecryptable() {
+    [ -n "$(local_binding)" ] ||
+        echo "$tool_name: warning: no ~/.ssh/id_*.pub is a recipient in recipients.nix;" \
+             "you will not be able to decrypt these secrets" >&2
 }

@@ -68,6 +68,10 @@ in {
   in {
     after = dependencies;
     requires = dependencies;
+    serviceConfig.ExecStart = lib.mkForce (pkgs.writeShellScript "mealie-start" ''
+      export OIDC_CLIENT_SECRET="$(< ${app.auth.clients.mealie.secret.credential})"
+      exec ${lib.getExe config.services.mealie.package}
+    '');
     serviceConfig.User = mealie-user;
     serviceConfig.DynamicUser = lib.mkForce false;
   };
