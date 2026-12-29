@@ -1,0 +1,11 @@
+{ config, lib, ... }:
+
+{
+  options.site.notify.email = lib.mkOption {
+    type = lib.types.nullOr lib.types.str;
+    default = let relay = config.site.mail.relay; in
+      if relay == null then null else if relay.from != null then relay.from else relay.username;
+    defaultText = lib.literalMD "the account the mail relay signs in as";
+    description = "Who a server's own mail, such as its drive reports, goes to; null sends none";
+  };
+}
