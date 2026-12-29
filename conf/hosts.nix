@@ -15,6 +15,7 @@ modules: with modules; {
         lldap
         # beszel-hub
         data-mounts
+        data-protection
         drive-health
         front-screen
         hardware-nas
