@@ -2,7 +2,7 @@
 framework:
 
 { self
-, conf # its hosts.nix and site.nix
+, conf # a folder with hosts.nix and site.nix, or { hosts, site }
 , secrets # its encrypted files, laid out as secrets/ here
 , modules ? [ ] # folders of its own apps and modules, each replacing any here of the same name
 }:
@@ -11,9 +11,10 @@ let
   inherit (framework) nixpkgs flake-utils-plus agenix;
   inputs = framework // { inherit self; };
   site-lib = import ./lib.nix { inherit (nixpkgs) lib; inherit secrets modules; };
+  site-conf = import ./conf.nix conf;
   # What every site needs, each doing nothing where nothing calls for it; a site chooses the rest in
   # its hosts.nix
-  core-modules = site-lib.site-modules ++ [ ./. (import ./conf.nix conf) ] ++ (with site-lib.modules-by-name; [
+  core-modules = site-lib.site-modules ++ [ ./. site-conf.settings ] ++ (with site-lib.modules-by-name; [
     agenix.nixosModules.default
     caddy
     databases
@@ -26,7 +27,7 @@ let
     tailscale
     wireguard-mesh
   ]);
-  inherit (import (conf + "/hosts.nix") site-lib.modules-by-name) common hosts;
+  inherit (site-conf.hosts site-lib.modules-by-name) common hosts;
   # Every host evaluated with its real site settings, short of what is
   # computed from all of them, for the facts one host's configuration
   # needs about the others.

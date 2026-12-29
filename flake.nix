@@ -22,5 +22,8 @@
     inherit (inputs) self;
     conf = ./conf;
     secrets = ./secrets;
-  } // { lib = { inherit mkSite; }; };
+  } // {
+    lib = { inherit mkSite; };
+    tests = import ./tests { inherit inputs mkSite; };
+  };
 }
