@@ -25,8 +25,8 @@ Let's hope it works well!
 * Setup
 
 There are two ways to bring up a new machine. Where you can boot your own
-media, build an installer image with [[file:create-installer.sh][create-installer.sh]], boot it, ssh in as root,
-and run =./conf/install.sh=. Where you can't, start from the provider's own image
+media, build an installer image with [[file:site/create-installer.sh][site/create-installer.sh]], boot it, ssh in as root,
+and run =./conf/site/install.sh=. Where you can't, start from the provider's own image
 and convert it in place, as described in that platform's hardware module (for
 instance [[file:modules/hardware-oracle.nix][hardware-oracle.nix]]).
 
@@ -48,7 +48,7 @@ From =nix develop=, run =deploy .#<machine>= for one machine, or =deploy .= for 
 
 On a site whose domain is a tailnet's, each app is a Tailscale Service, which
 cannot be shared with another tailnet. The apps in =tailnet.shared-apps= in
-[[file:site.nix][site.nix]] are machines instead, and so is Authelia, which they sign in through. After
+[[file:conf/site.nix][conf/site.nix]] are machines instead, and so is Authelia, which they sign in through. After
 deploying a change to that list:
 
 1. In the admin console, delete the Services now replaced by machines, freeing their names.

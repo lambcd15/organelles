@@ -1,4 +1,4 @@
-{ config, lib, pkgs, ... }:
+{ config, inputs, lib, pkgs, ... }:
 
 # Look at: <https://github.com/Sveske-Juice/declarative-jellyfin>
 # Also see: <https://github.com/9p4/jellyfin-plugin-sso/issues/16#issuecomment-2953811762>
@@ -16,7 +16,7 @@ let
   books-dir = "${media-dir}/books";
   music-dir = "${media-dir}/music";
 in {
-  imports = [ ./meilisearch.nix ];
+  imports = [ inputs.declarative-jellyfin.nixosModules.default ./meilisearch.nix ];
 
   site.apps.jellyfin.enabled = true;
 

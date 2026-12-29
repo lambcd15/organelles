@@ -5,7 +5,7 @@ let
   # Lowercase and quote-free, so values drop straight into Stalwart's and Authelia's expressions
   login = types.strMatching "[a-z0-9][a-z0-9_-]*";
   capacities = description: mkOption { type = types.attrsOf types.ints.positive; inherit description; };
-  # Without domains there is no mail server, only relay.nix
+  # Without domains there is no mail server, only modules/mail-relay.nix
   hosted = config.site.mail.domains != { };
   # Blobs spill to an overflow cluster through a gateway, which is then the primary's client in Stalwart's stead
   spills = config.site.mail.storage.overflow != { };
@@ -100,6 +100,8 @@ in {
         exposure = if lib.length (cluster-hosts cluster) > 1 then "mesh" else "local";
         clients = setup cluster // { garage = cluster-hosts cluster; };
       };
+      public = lib.mapAttrs (_: port: { inherit port; exposure = "public"; });
+    in {
       submission-local = {
         port = 10587;
         unit = if hosted then "caddy" else "mail-relay";
@@ -108,9 +110,7 @@ in {
           (lib.mapAttrsToList (_: app: lib.genAttrs app.mail.units (_: app.hosts))
             (lib.filterAttrs (_: app: app.mail != null && app.mail.sender != null) config.site.apps));
       };
-    in { inherit submission-local; } // lib.optionalAttrs hosted (lib.mapAttrs (_: port: { inherit port; exposure = "public"; })
-      { smtp = 25; submissions = 465; submission = 587; imaps = 993; sieve = 4190; }
-    // {
+    } // lib.optionalAttrs hosted (public { smtp = 25; submissions = 465; submission = 587; imaps = 993; sieve = 4190; } // {
       bulwark = { port = 3480; unit = "bulwark"; clients = [ "caddy" ]; };
       submission-mesh = { port = 10588; exposure = "mesh"; clients.caddy = config.site.hosts; };
       stalwart-recovery.port = 8461;
@@ -169,22 +169,21 @@ in {
     secrets = let
       stalwart.stalwart = config.site.databases.hosts;
       blobs.${blob-client} = config.site.databases.hosts;
-    in lib.mapAttrs (name: secret: secret // { file-name = name; }) (lib.optionalAttrs hosted {
-      bulwark-session = { kind = "key"; generate = "rand"; units = [ "bulwark" ]; };
-      meilisearch-stalwart = { kind = "key"; generate = "meilisearch"; units = stalwart; };
-    } // lib.optionalAttrs spills {
-      s3-overflow-client = { kind = "key"; generate = "s3-key"; units = stalwart // blobs; };
-    } // lib.optionalAttrs (config.site.mail.relay != null) {
+      inherit (config.site.mail) addressing storage;
+      clusters = lib.filterAttrs (_: capacity: capacity != { }) { inherit (storage) primary overflow; };
+      meshed = lib.filterAttrs (_: capacity: lib.length (lib.attrNames capacity) > 1) clusters;
+    in lib.mapAttrs (name: secret: secret // { file-name = name; }) (lib.optionalAttrs (config.site.mail.relay != null) {
       stalwart-relay = {
         kind = "credential";
         description = "The password at the mail relay, ${config.site.mail.relay.host}";
         units = if hosted then stalwart else { mail-relay = config.site.hosts; };
       };
-    } // lib.optionalAttrs hosted (let
-      inherit (config.site.mail) addressing storage;
-      clusters = lib.filterAttrs (_: capacity: capacity != { }) { inherit (storage) primary overflow; };
-      meshed = lib.filterAttrs (_: capacity: lib.length (lib.attrNames capacity) > 1) clusters;
-    in lib.listToAttrs (
+    } // lib.optionalAttrs hosted ({
+      bulwark-session = { kind = "key"; generate = "rand"; units = [ "bulwark" ]; };
+      meilisearch-stalwart = { kind = "key"; generate = "meilisearch"; units = stalwart; };
+    } // lib.optionalAttrs spills {
+      s3-overflow-client = { kind = "key"; generate = "s3-key"; units = stalwart // blobs; };
+    } // lib.listToAttrs (
       map (domain: lib.nameValuePair "dkim-${domain.name}" { kind = "key"; generate = "dkim"; units = stalwart; })
         (lib.filter (domain: domain.signs) addressing.domains)
       ++ lib.mapAttrsToList (cluster: _: lib.nameValuePair "garage-mail-${cluster}" {
@@ -203,7 +202,7 @@ in {
       type = types.attrsOf (types.submodule domain);
       default = { };
       example = { "example.org" = { users = [ "alice" ]; catch-all = "alice"; }; };
-      description = "The domains Stalwart hosts, by name, and who has mail there; without any, the site runs no mail server";
+      description = "The domains Stalwart hosts, by name, and who has mail there; a site without any leaves the mail app out";
     };
     admins = mkOption {
       type = types.listOf login;
@@ -330,7 +329,13 @@ in {
       '';
     };
     storage = {
-      primary = capacities "The primary Garage's hosts, by the bytes each offers. Each holds every blob.";
+      primary = capacities "The primary Garage's hosts, by the bytes each offers. Each holds every blob." // {
+        default = { };
+        apply = capacity: if capacity != { } then capacity
+          else if hosted then throw "site.mail.storage.primary is empty; set it to a host that stores mail and the number of bytes it may use"
+          else if config.site.apps.mail.enabled then throw "site.mail.domains is empty; add site.mail.domains.\"${config.site.domain}\", or remove the mail app"
+          else capacity;
+      };
       overflow = mkOption {
         type = types.attrsOf types.ints.positive;
         default = { };
@@ -379,6 +384,6 @@ in {
     ];
     well-known = lib.mkIf config.site.apps.mail.enabled { jmap = "${config.site.apps.mail.url}/.well-known/jmap"; }; # RFC 8620 §2.2
     ports.meilisearch.clients.stalwart = hosts;
-    secrets."${config.site.dns.provider}-dns-key".units.stalwart = hosts;
+    secrets = lib.mkIf (config.site.dns.provider != "tailscale") { "${config.site.dns.provider}-dns-key".units.stalwart = hosts; };
   };
 }

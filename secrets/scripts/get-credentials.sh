@@ -9,16 +9,15 @@
 
 set -euo pipefail
 
-secrets_dir="$(dirname "$(dirname "$(realpath "$0")")")"
-rules="$secrets_dir/secrets.nix"
 tool_name="get-credentials"
 # shellcheck source=lib.sh
-. "$secrets_dir/scripts/lib.sh"
+. "$(dirname "$(realpath "$0")")/lib.sh"
 
 function usage() {
-    printf '\e[1mUsage:\e[0m get-credentials.sh [\e[36m--list\e[0m] [\e[36mNAME\e[0m...]
+    printf '\e[1mUsage:\e[0m secrets credentials [\e[36m--list\e[0m] [\e[36mNAME\e[0m...]
 
-Prompt for each credential a host uses that does not yet exist, and encrypt it to the recipients declared there. Existing files are left untouched.
+Prompt for each credential a host uses that does not yet exist, and encrypt it
+to the recipients it is declared for. Existing files are left untouched.
 
   \e[36mNAME\e[0m     ask only for these, by path or basename (\e[36mtrek-mapbox-token\e[0m)
   \e[36m--list\e[0m   show which credentials are present, without asking for any
@@ -26,15 +25,6 @@ Prompt for each credential a host uses that does not yet exist, and encrypt it t
 
 Values are read from the terminal without echo, so nothing lands in your shell
 history. A blank answer skips that credential, leaving it absent.\n'
-}
-
-function describe() {
-    local path="$1"
-    printf '%s' "${secret_help[$path]-}"
-}
-
-function used_credentials() {
-    grep '^credentials/' <<<"$SECRETS_IN_USE" || true
 }
 
 function list_credentials() {
@@ -45,14 +35,14 @@ function list_credentials() {
         else
             printf '  %s %s\n' "$mark_absent" "$(basename "$path")"
         fi
-    done < <(used_credentials)
+    done < <(used_secrets '^credentials/')
 }
 
 # Reads one secret without echo. Returns 1 when the answer is blank, so the
 # caller can skip rather than write something the app will read as unset.
 function prompt_value() {
     local path="$1" help value
-    help="$(describe "$path")"
+    help="$(secret_description "$path")"
     printf '\n\e[1m%s\e[0m\n' "$path" >&2
     [ -n "$help" ] && printf '  %s\n' "$help" >&2
     printf '  value (blank to skip): ' >&2
@@ -67,46 +57,33 @@ function get_credential() {
         printf '  %s skipped\n' "$mark_absent" >&2
         return 1
     }
-    # A non-interactive stdin makes agenix use `cp /dev/stdin` as its editor.
-    printf '%s' "$value" |
-        (cd "$secrets_dir" && quiet nix run github:ryantm/agenix -- -e "$path") ||
-        die "agenix failed to encrypt $path"
+    printf '%s' "$value" | encrypt_secret "$path" || exit 1
     printf '  %s %s\n' "$mark_wrote" "$path" >&2
     return 0
 }
 
 case "${1-}" in
     --help) usage; exit 0 ;;
-    --list) load_used_secrets; list_credentials; exit 0 ;;
+    --list) list_credentials; exit 0 ;;
 esac
 
-[ -f "$rules" ] || die "no secrets.nix at $rules"
-read_recipients
-load_used_secrets
 
-descriptions="$(secret_descriptions)"
-declare -A secret_help=()
-while IFS=$'\t' read -r path help; do
-    [ -n "$path" ] && secret_help["$path"]="$help"
-done <<<"$descriptions"
-[ -n "$(local_binding)" ] ||
-    printf '%s: warning: no ~/.ssh/id_*.pub is a recipient in recipients.nix; you will not be able to decrypt these secrets\n' \
-           "$tool_name" >&2
+warn_undecryptable
 
 # Named credentials are asked for even if they exist elsewhere in the roster;
 # with no names, every used-but-absent one is.
 wanted=()
 if [ $# -gt 0 ]; then
     for name in "$@"; do
-        match="$(declared_secrets | grep '^credentials/' | grep -E "(^|/)${name%.age}\.age$" || true)"
-        [ -n "$match" ] || die "no credential named '$name' in $rules"
+        match="$(declared_secrets '^credentials/' | grep -E "(^|/)${name%.age}\.age$" || true)"
+        [ -n "$match" ] || die "no credential named '$name' is declared"
         [ -e "$secrets_dir/$match" ] && die "$match already exists; delete it to replace"
         wanted+=("$match")
     done
 else
     while IFS= read -r path; do
         [ -e "$secrets_dir/$path" ] || wanted+=("$path")
-    done < <(used_credentials)
+    done < <(used_secrets '^credentials/')
 fi
 
 if [ ${#wanted[@]} -eq 0 ]; then

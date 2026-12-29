@@ -48,10 +48,17 @@
       ];
     };
   };
+  # If started earlier, it may connect from the mesh address, and lookups hang for minutes
+  systemd.services.stubby = {
+    wants = [ "network-online.target" ];
+    after = [ "network-online.target" ];
+  };
   # Fallback incase stubby/DNS-over-TLS is unresponsive
   networking.nameservers = ["::1" "127.0.0.1"];
   services.resolved = {
     enable = true;
+    # Otherwise a name looked up before its record exists stays unresolvable for the zone's negative TTL
+    settings.Resolve.Cache = "no-negative";
     settings.Resolve.fallbackDns = [
       "2606:4700:4700::1112"
       "2606:4700:4700::1002"

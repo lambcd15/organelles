@@ -6,14 +6,12 @@
 
 set -euo pipefail
 
-secrets_dir="$(dirname "$(dirname "$(realpath "$0")")")"
-rules="$secrets_dir/secrets.nix"
 tool_name="make-oidc"
 # shellcheck source=lib.sh
-. "$secrets_dir/scripts/lib.sh"
+. "$(dirname "$(realpath "$0")")/lib.sh"
 
 function usage() {
-    printf '\e[1mUsage:\e[0m make-oidc.sh [\e[36m--refresh\e[0m] (\e[36mNAME\e[0m... | \e[36m--all\e[0m)
+    printf '\e[1mUsage:\e[0m secrets oidc [\e[36m--refresh\e[0m] (\e[36mNAME\e[0m... | \e[36m--all\e[0m)
 
   \e[36mNAME\e[0m          a client ID declared in the site.nix of its app (auth.clients),
                 e.g. \e[36mheadplane\e[0m
@@ -40,7 +38,7 @@ function confirm() {
 # invoked once per app: it generates the pair together.
 function generate_credentials() {
     local output secret digest
-    output="$(quiet nix run 'nixpkgs#authelia' -- crypto hash generate pbkdf2 \
+    output="$(authelia crypto hash generate pbkdf2 \
                   --random --random.length 72 --random.charset rfc3986)" ||
         die "authelia failed to generate credentials"
     secret="$(sed -n 's/^Random Password: //p' <<<"$output")"
@@ -54,13 +52,10 @@ function make_oidc() {
     local name="$1"
     local age_file="oidc/$name-secret.age" txt_file="oidc/$name-hash.txt"
     echo "$name:"
-    register_secret "$age_file"
     local secret digest
     { IFS= read -r -d '' secret; IFS= read -r -d '' digest; } < <(generate_credentials)
     # The digest follows its secret, so a failed encryption leaves the old pair matched
-    printf '%s' "$secret" |
-        (cd "$secrets_dir" && quiet nix run github:ryantm/agenix -- -e "$age_file") ||
-        die "agenix failed to encrypt $age_file; $txt_file is unchanged"
+    printf '%s' "$secret" | encrypt_secret "$age_file" || exit 1
     printf '  %s %s\n' "$mark_wrote" "$age_file"
     printf '%s\n' "$digest" > "$secrets_dir/$txt_file" ||
         die "could not write $secrets_dir/$txt_file, so it no longer matches $age_file; re-run for $name"
@@ -110,8 +105,6 @@ function all_refreshable() {
         echo "make-oidc: skipping ${unpaired[*]}: digest with no encrypted secret" >&2
 }
 
-[ -f "$rules" ] || die "no secrets.nix at $rules"
-read_recipients
 
 refresh=false
 all=false
@@ -120,10 +113,7 @@ parse_args "$@"
 
 [ "$refresh" = true ] || confirm_overwrites "${names[@]}"
 
-binding="$(local_binding)"
-[ -n "$binding" ] ||
-    echo "make-oidc: warning: no ~/.ssh/id_*.pub is a recipient in" \
-         "recipients.nix; you will not be able to decrypt these secrets" >&2
+warn_undecryptable
 
 if [ "$all" = true ]; then
     [ ${#names[@]} -eq 0 ] || die "--all takes no app names"
