@@ -17,6 +17,8 @@
   };
 
   systemd.services.beszel-agent = {
+    # The agent exits without the hub's key, which only exists once the hub has run
+    wantedBy = lib.mkIf (config.site.apps.beszel.publicKey == "") (lib.mkForce [ ]);
     path = [ pkgs.smartmontools ] ++ (
       if builtins.elem "kvm-amd" config.boot.initrd.kernelModules then
         [ pkgs.rocmPackages.rocm-smi ]

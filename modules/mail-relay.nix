@@ -1,10 +1,10 @@
 { config, lib, pkgs, ... }:
 
-# In place of the mail server, on a site with no mail domains: apps submit to the same loopback
-# port, and their mail goes straight to the relay.
+# In place of the mail app, on a site with a relay but no mail domains: apps submit to the same
+# loopback port, and their mail goes straight to the relay.
 
 let
-  inherit (config.site.mail) relay;
+  inherit (config.site.mail) domains relay;
   inherit (config.site.apps.mail) ports secrets;
   # 1.8.33 is the first whose msmtpd accepts RSET, which Authelia sends after each message
   msmtp = pkgs.msmtp.binaries.overrideAttrs (final: _: {
@@ -32,7 +32,7 @@ let
     ''}
   '';
 in {
-  config = lib.mkIf (relay != null) {
+  config = lib.mkIf (domains == { } && relay != null) {
     site.dns.records = relay.records;
     # The mail app is not enabled here, so its listeners are not confined
     site.ports.mail-relay = ports.submission-local;

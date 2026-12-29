@@ -30,7 +30,10 @@ in {
     replicated = derived "Whether the high-availability modules replicate the shared databases"
       (ha.preference != [ ]);
     hosts = derived "The hosts that may serve the shared databases, most preferred first"
-      (if databases.replicated then ha.preference else lib.optional (databases.host != null) databases.host);
+      (if databases.replicated then ha.preference
+        else if databases.host != null then [ databases.host ]
+        else if hosts == [ ] then [ ]
+        else throw "site.databases.host is not set; a site with several hosts (${toString hosts}) must set it to the host that runs the shared databases, or set site.ha.preference to replicate them");
     primary = derived "The most preferred of site.databases.hosts"
       (if databases.hosts == [ ] then null else lib.head databases.hosts);
     may-serve = derived "Whether this host may serve the shared databases, and so runs every app beside the primary"
@@ -99,7 +102,8 @@ in {
     ports = {
       postgres = site-lib.mesh postgres.port postgres.unit (clients-of databases.postgres) // { inherit (servers) hosts; };
       # Postgres asks each client's host on 113, which it can't be told otherwise
-      ident = site-lib.mesh 113 "oidentd" { ${postgres.unit} = servers.hosts; };
+      ident = site-lib.mesh 113 "oidentd" { ${postgres.unit} = servers.hosts; }
+        // { hosts = lib.unique (lib.concatLists (lib.attrValues config.site.ports.postgres.clients)); };
       valkey = site-lib.mesh valkey.port valkey.unit (clients-of databases.valkey) // { inherit (servers) hosts; };
     };
     secrets = lib.mapAttrs' (name: user: lib.nameValuePair "valkey-${name}" ({

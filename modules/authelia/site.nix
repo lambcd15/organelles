@@ -31,6 +31,8 @@
       # its sessions, as the default user
       valkey.default.units.authelia-main = hosts;
     };
+    # contacted directly, as Caddy ignores forwarded headers from other hosts
+    apps.authelia.exposure = lib.mkIf (lib.length config.site.hosts > 1) "mesh";
     apps.lldap = {
       ports.ldap.clients.authelia-main = hosts;
       secrets.admin-password.units.authelia-main = hosts;

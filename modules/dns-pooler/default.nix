@@ -28,10 +28,11 @@ let
     (host: names: lib.genAttrs names (_: host)) dns.served);
   pooled-names = lib.optionals replicated
     (lib.attrNames (lib.filterAttrs (_: hosts: lib.length hosts > 1) servers));
-  # Cloudflare's free certificate covers one level of subdomain
-  proxied-names = lib.filter (name: !lib.hasInfix "." name && !lib.any (host: private-addresses ? ${host}) servers.${name}) (lib.subtractLists
-    (map (app: app.subdomain) (lib.filter (app: !app.proxyable) enabled-apps))
-    (lib.attrNames servers));
+  proxied-names = lib.filter (name:
+    !lib.hasInfix "." name # Cloudflare's free certificate covers one level of subdomain
+    && !lib.any (host: private-addresses ? ${host}) servers.${name}
+    && !lib.any (app: app.subdomain == name && !app.proxyable) enabled-apps)
+    (lib.attrNames servers);
   # A served name's checks come from the app at that subdomain; names no app
   # accounts for (the apex, short links, served repositories) are Caddy's,
   # as are those of apps every Caddy proxies to the primary.
@@ -93,6 +94,12 @@ let
   # A fixed path, so a changed configuration reloads rather than changing the unit
   config-path = "/etc/dns-pooler/config.toml";
 in lib.mkIf (dns.provider != "tailscale") {
+  assertions = [ {
+    assertion = pooled-names == [ ] || dns.provider == "bunny";
+    message = "site.ha.preference requires DNS pools, as several hosts serve ${toString pooled-names}, "
+      + "but only the bunny provider supports them; use that provider, or remove site.ha.preference";
+  } ];
+
   site.status.units = [ {
     id = "dns-pooler";
     name = "dns-pooler";

@@ -98,11 +98,17 @@ in {
     (lib.optional config.services.immich.enable "immich") ++
     (lib.optional config.services.paperless.enable "paperless");
 
-  systemd.services.sftpgo.serviceConfig = {
-    ExecStart = lib.mkForce sftpgo-exec;
-    UMask = lib.mkForce "0007";
-    Restart = "always";
-    RestartSec = 5;
+  # Its unit won't start without this. The colons leave one that exists as it is.
+  systemd.tmpfiles.rules = [ "d /data/home :0770 :${sftpgo-user} :users - -" ];
+
+  services.authelia-online.units = [ "sftpgo" ];
+  systemd.services.sftpgo = {
+    serviceConfig = {
+      ExecStart = lib.mkForce sftpgo-exec;
+      UMask = lib.mkForce "0007";
+      Restart = "always";
+      RestartSec = 5;
+    };
   };
 
   services.caddy.virtualHosts.${app.domain}.extraConfig =

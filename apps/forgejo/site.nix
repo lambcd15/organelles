@@ -24,6 +24,15 @@
         default = "Forgejo instance";
         description = "Description of the Forgejo instance";
       };
+      landing-page = lib.mkOption {
+        type = lib.types.nullOr lib.types.path;
+        default = null;
+        description = ''
+          What Forgejo's front page says, as HTML in one of its templates, or
+          null for its own. The site's logo is at
+          {{AssetUrlPrefix}}/img/site-logo.svg.
+        '';
+      };
       default-user-redirect = lib.mkOption {
         type = lib.types.nullOr lib.types.str;
         default = null;

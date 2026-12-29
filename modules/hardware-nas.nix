@@ -1,4 +1,4 @@
-{ config, pkgs, modulesPath, ... }:
+{ config, pkgs, modulesPath, site-lib, ... }:
 
 {
   nixpkgs.hostPlatform = "x86_64-linux";
@@ -15,7 +15,7 @@
         enable = true;
         useTang = true;
         devices."${config.fileSystems."/data".device}".secretFile =
-          ../secrets/keys + "/clevis-${config.site.server.host}.jwe";
+          site-lib.secrets-dir + "/keys/clevis-${config.site.server.host}.jwe";
       };
       network.enable = true;
       systemd.network.wait-online.extraArgs = [ "-4" "--interface=enp101s0:routable" ];

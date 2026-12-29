@@ -37,10 +37,7 @@ in {
   };
 
   # it exits when the discovery fetch fails
-  systemd.services.headscale = {
-    wants = [ "authelia-online.service" ];
-    after = [ "authelia-online.service" ];
-  };
+  services.authelia-online.units = [ "headscale" "headplane" ];
 
   services.headplane = {
     enable = true;

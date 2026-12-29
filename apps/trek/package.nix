@@ -78,6 +78,8 @@ buildNpmPackage (finalAttrs: {
     mkdir -p $out/lib/trek
     cp -r node_modules package.json package-lock.json shared server wiki $out/lib/trek/
     rm -rf $out/lib/trek/server/{src,tests} $out/lib/trek/shared/{src,node_modules}
+    # refers to the npm cache, which adds 1 GB to the closure
+    rm $out/lib/trek/node_modules/better-sqlite3/build/config.gypi
     cp -r client/dist/. $out/lib/trek/server/public/
     cp -r client/public/fonts $out/lib/trek/server/public/fonts
 
