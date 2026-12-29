@@ -207,7 +207,7 @@ in {
         wantedBy = [ "timers.target" ];
         restartTriggers = [ setup ];
         timerConfig = {
-          OnActiveSec = "30s";
+          OnActiveSec = if is-meshed then "30s" else "1s";
           OnBootSec = "1min";
           OnUnitInactiveSec = "5min";
         };

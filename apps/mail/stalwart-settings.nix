@@ -251,8 +251,8 @@ let
   filing-sieve = ''
     require ["envelope", "envelope-dsn", "variables", "fileinto", "mailbox"];
     set "local" "";
-    if envelope :matches "orcpt" ${filed-at} { set "local" "''${1}"; }
-    elsif envelope :localpart :matches "orcpt" "*+*" { set "local" "''${2}"; }
+    if envelope :localpart :matches "orcpt" "*+*" { set "local" "''${2}"; }
+    ${lib.optionalString (filing-labels != [ ]) ''if envelope :matches "orcpt" ${filed-at} { set "local" "''${1}"; }''}
     if not string :is "''${local}" "" {
       if string :matches "''${local}" "*+*" { set "local" "''${1}"; }
       if string :matches "''${local}" "*.*.*" { set "a" "''${1}"; set "b" "''${2}"; set "c" "''${3}"; }
@@ -340,6 +340,8 @@ let
     (update "SystemSettings" {
       defaultHostname = hostname;
       defaultDomainId = domain-ref domain;
+      # The default also advertises POP3, which has no listener
+      services = lib.genAttrs [ "jmap" "imap" "smtp" "managesieve" "caldav" "carddav" "webdav" ] (_: { cleartext = false; });
     })
     (update "MtaSts" {
       inherit (mta-sts) mode;

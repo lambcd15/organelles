@@ -110,6 +110,17 @@ let
       # The leader creates the roles its own generation lists, so a host deployed before it waits
       has_database() { PGCONNECT_TIMEOUT=5 psql -w -d ${user} -Atqc 'SELECT 1' >/dev/null 2>&1; }
       await "$PGHOST to create the ${user} database, as it does once it runs this generation" has_database
+      # Provisioning skips anything that needs the blob store until the next start
+      give_up_at=$((SECONDS + 180))
+      has_blob_store() {
+        local status
+        [ $SECONDS -lt $give_up_at ] || return 0
+        status=$(curl -sI -o /dev/null -w '%{http_code}' --max-time 5 --aws-sigv4 aws:amz:${blob-store.region}:s3 \
+          -K <(printf 'user = "${blob-store.access-key-id}:%s"' "$(<${credential blob-store.secret})") \
+          ${blob-store.endpoint}/${blob-store.bucket}/none) || return
+        [ "$status" = 404 ]
+      }
+      [ -s "$STATE_DIRECTORY/applied-settings.ndjson" ] || await "the blob store at ${blob-store.endpoint}" has_blob_store
       jq -n --arg host "$PGHOST" --argjson port "$PGPORT" '{
         "@type": "PostgreSql", $host, $port,
         database: "${user}", authUsername: "${user}", authSecret: {"@type": "None"}
