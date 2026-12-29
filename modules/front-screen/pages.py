@@ -6,6 +6,7 @@ without root: /proc, /sys, and each app's own health address.
 
 import concurrent.futures
 import glob
+import json
 import os
 import re
 import socket
@@ -87,8 +88,8 @@ def temperature(block):
 
 def drives(mount, sysfs="/sys/fs/bcachefs", block_root="/sys/class/block"):
     """The filesystem's own members: a drive that dropped out is still listed, without a block link."""
-    source = next((p.device for p in psutil.disk_partitions(all=True) if p.mountpoint == mount), "")
-    first = os.path.basename(source.split(":")[0])
+    source = next((p.device for p in psutil.disk_partitions(all=True) if p.mountpoint == mount and p.fstype == "bcachefs"), "")
+    first = os.path.basename(os.path.realpath(source.split(":")[0]))
     link = os.path.join(block_root, first, "bcachefs")
     if first and os.path.exists(link):
         filesystem = os.path.dirname(os.path.realpath(link))
@@ -117,9 +118,35 @@ def drives(mount, sysfs="/sys/fs/bcachefs", block_root="/sys/class/block"):
             "name": f"{kind} {number.group(1) if number else index}",
             "state": state if present else "missing",
             "temp": degrees,
+            "device": os.path.basename(block) if present else None,
             "order": [kind, int(number.group(1)) if number else index],
         })
     return sorted(rows, key=lambda row: row["order"])
+
+
+def drive_health(path):
+    """The daily drive check's findings by device name; none if it is missing or stale."""
+    try:
+        report = json.loads(read(path) or "{}")
+        if time.time() - report.get("updated", 0) > 3 * 86400:
+            return {}
+        # one that has gone has no device; the filesystem's own list already shows it missing
+        return {drive["device"]: drive for drive in report.get("drives", []) if drive["device"]}
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return {}
+
+
+def all_drives(mount, health):
+    """The data drives, then the one the system starts from, each with what the drive check found."""
+    data = drives(mount) or [{"name": "Data drives", "state": None, "temp": None}]
+    boot = drives("/") or [{"state": None, "temp": None}]
+    found = drive_health(health)
+    rows = [*data, {**boot[0], "name": "Boot"}]
+    for row in rows:
+        report = found.get(row.get("device"), {})
+        row["wear"] = report.get("wear_percent")
+        row["failing"] = report.get("healthy") is False
+    return rows
 
 
 def grid(canvas, cells, columns, top=120):
@@ -237,22 +264,31 @@ class Storage(Card):
 
 class Drives(Card):
     type_name = "drives"
-    defaults = {"mount": "/data"}
+    defaults = {"mount": "/data", "health": "/run/drive-health/status.json"}
     refresh = 30.0
 
     def collect(self):
-        return {"drives": drives(self.options["mount"])}
+        return {"drives": all_drives(self.options["mount"], self.options["health"])}
 
     def sample(self):
         rows = [(f"Drive {i + 1}", t) for i, t in enumerate((36, 37, 37, 38, 36))] + [("NVMe 1", 44), ("NVMe 2", 41)]
-        return {"drives": [{"name": n, "state": "rw", "temp": t} for n, t in rows]}
+        boot = {"name": "Boot", "state": "rw", "temp": 43, "wear": 12, "failing": False}
+        return {"drives": [{"name": n, "state": "rw", "temp": t} for n, t in rows] + [boot]}
 
     @staticmethod
-    def bad(row):
-        return row["state"] != "rw"
+    def problem(row):
+        """What is wrong with a drive, in a word or two, or None."""
+        if row["state"] not in ("rw", None):
+            return row["state"]
+        if row.get("failing"):
+            return "failing"
+        if (row.get("wear") or 0) >= 80:
+            return "wearing out"
+        return None
 
     def alerts(self, data):
-        return [f"{r['name'].upper()}: {r['state'].upper()}" for r in (data or {}).get("drives") or [] if self.bad(r)]
+        rows = (data or {}).get("drives") or []
+        return [f"{r['name'].upper()}: {self.problem(r).upper()}" for r in rows if self.problem(r)]
 
     def render(self, canvas, theme, data):
         canvas.title("DRIVES")
@@ -260,18 +296,24 @@ class Drives(Card):
         if not rows:
             canvas.message("No drive readings")
             return
-        failing = sum(map(self.bad, rows))
-        canvas.text((canvas.right, canvas.top + 42), f"{failing} to check" if failing else "All online",
-                    size=34, color="crit" if failing else "ok", anchor="rs")
+        failing = sum(self.problem(row) is not None for row in rows)
+        if failing:
+            summary, color = f"{failing} to check", "crit"
+        elif any(row["state"] is None for row in rows):
+            summary, color = "Some not read", "warn"
+        else:
+            summary, color = "All online", "ok"
+        canvas.text((canvas.right, canvas.top + 42), summary, size=34, color=color, anchor="rs")
         cells = []
         for row in rows:
-            limits = (65, 75) if row["name"].startswith("NVMe") else (50, 60)
-            if self.bad(row):
-                cells.append((row["name"], row["state"], "crit"))
+            limits = (50, 60) if row["name"].startswith("Drive") else (65, 75)
+            label = row["name"] if row.get("wear") is None or row["name"] != "Boot" else f"{row['name']}, {row['wear']}% worn"
+            if self.problem(row):
+                cells.append((label, self.problem(row), "crit"))
             elif row["temp"] is None:
-                cells.append((row["name"], "online", "text"))
+                cells.append((label, "online" if row["state"] else "no reading", "text"))
             else:
-                cells.append((row["name"], f"{row['temp']} °C", "text" if row["temp"] < limits[0] else canvas.level(row["temp"], *limits)))
+                cells.append((label, f"{row['temp']} °C", "text" if row["temp"] < limits[0] else canvas.level(row["temp"], *limits)))
         grid(canvas, cells, 4)
 
 
