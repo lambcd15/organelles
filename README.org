@@ -18,28 +18,51 @@ describes their configuration and coordinates their operation, using NixOS to
 make the resulting ecosystem of services reproducible, maintainable, and perhaps
 a bit more elaborate than strictly necessary.
 
-Alternatively put, this is an experiment in [[https://bytes.zone/posts/clown-computing/][Clown Computing]] 🤡
+Alternatively put, this is an experiment in [[https://web.archive.org/web/20260612172211/https://bytes.zone/posts/clown-computing/][Clown Computing]] 🤡
 
 Let's hope it works well!
 
-* Setup
+* Setup and configuration
 
-There are two ways to bring up a new machine. Where you can boot your own
-media, build an installer image with [[file:create-installer.sh][create-installer.sh]], boot it, ssh in as root,
-and run =./conf/install.sh=. Where you can't, start from the provider's own image
-and convert it in place, as described in that platform's hardware module (for
-instance [[file:modules/hardware-oracle.nix][hardware-oracle.nix]]).
+A site is two folders: =conf/= has the machines, what each runs, and the settings;
+=secrets/= has the encrypted secrets. [[file:conf/][Mine]] are here, but this framework is also
+designed to be easily used as a flake input:
 
-On a machine whose state lives on a =Data= volume, the boot drive is
-disposable. Service state lives under =/data/services=, and the handful of host
-files a reinstall would otherwise lose (the uid/gid maps that keep file
-ownership stable, and the SSH host key) are copied to =/data/host= each time the
-deployed configuration activates. Should the boot drive die, replace it and run
-the installer again: it mounts the existing =Data= filesystem, offers to restore
-whatever it finds under =/data/host=, and the rebuilt system comes up as the same
-host. Deselect the SSH key there to rotate it, in which case the secrets need
-re-encrypting to the new key.
+#+begin_src nix
+{
+  inputs.organelles.url = "git+https://code.tecosaur.net/tec/organelles";
+  nixConfig.sandbox = "relaxed";
+  outputs = { self, organelles }: organelles.lib.mkSite {
+    inherit self;
+    conf = ./conf;
+    secrets = ./secrets;
+    # modules = [ ./modules ]; # your own apps, replacing any here of the same name
+  };
+}
+#+end_src
 
-* Deploying
+To add a machine:
 
-From =nix develop=, run =deploy .#<machine>= for one machine, or =deploy .= for all.
+1. *Describe it.* List the apps and modules it should run in =conf/hosts.nix=,
+   including a =hardware-= module, and configure them in =conf/site.nix=.
+2. *Install it.* Build an image with ~nix run .#installer-image~, boot it, and ssh in
+   as root. It clones your repository to =conf/=, where you run ~nix run .#install~.
+   Where you can't boot your own image, convert the provider's as the hardware
+   module describes (see [[file:modules/hardware-oracle.nix][hardware-oracle.nix]]).
+3. *Make its secrets.* Add its SSH host key to =secrets/recipients.nix=, then run
+   ~nix run .#secrets~ to generate, or be asked for, whatever is missing.
+4. *Deploy.* From ~nix develop~, run ~deploy .#<machine>~, or ~deploy .~ for all of them.
+   If it has no DNS record yet, set its =server.deploy-address=.
+
+To change anything later, edit =conf/= and deploy again. Nix only sees files git
+tracks, so ~git add~ new ones first.
+
+** Replacing a boot drive
+
+On a machine with a =Data= volume, the boot drive is disposable. Services keep
+their state under =/data/services=, and each deploy copies the few host files that
+matter (the uid/gid maps that keep file ownership stable, and the SSH host key)
+to =/data/host=. Replace the drive and run the installer again: it mounts the
+existing volume, offers to restore those files, and the machine comes back as
+the same host. To rotate the SSH host key, deselect it when asked, put the new one
+in =secrets/recipients.nix=, and re-encrypt with ~nix run .#secrets -- agenix -r~.
