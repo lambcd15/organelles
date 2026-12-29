@@ -9,7 +9,8 @@ in {
   config.site.secrets = lib.mkIf config.site.apps.headscale.enabled {
     tailscale-preauth = {
       kind = "credential";
-      description = "Tailscale pre-auth key";
+      description = "Headscale pre-auth key, created with `headscale preauthkeys create` once Headscale is running";
+      optional = true;
       units = [ "tailscaled-autoconnect" ];
     };
   };

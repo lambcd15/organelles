@@ -80,10 +80,14 @@ in {
       echo "No host serves LLDAP yet; its address is set once one does"
       exit 0
     fi
+    api() { ${lib.getExe pkgs.curl} -sSf -H "@$RUNTIME_DIRECTORY/headers" "''${@:2}" "http://${config.services.syncthing.guiAddress}/rest/$1"; }
     address="$DB_SERVING.internal:${toString lldap.ports.ldap.port}"
-    ${lib.getExe pkgs.jq} -n --arg address "$address" '{ $address }' |
-      ${lib.getExe pkgs.curl} -sSf -H "@$RUNTIME_DIRECTORY/headers" -X PATCH -d @- \
-        http://${config.services.syncthing.guiAddress}/rest/config/ldap
+    ${lib.getExe pkgs.jq} -n --arg address "$address" '{ $address }' | api config/ldap -X PATCH -d @-
+    # LDAP settings are only read at startup
+    if [ "$address" != "$(cat "$HOME/.ldap-address" 2>/dev/null)" ]; then
+      echo "$address" > "$HOME/.ldap-address"
+      api system/restart -X POST
+    fi
   '';
   users.users = (lib.mkIf config.services.caddy.enable {
     syncthing = {

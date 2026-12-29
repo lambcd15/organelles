@@ -3,6 +3,7 @@
 let
   relay-port = config.site.apps.headscale.ports.relay.port;
   tags = [ "sys-relay" ];
+  has-key = config.site.apps.headscale.enabled && builtins.pathExists config.site.secrets.tailscale-preauth.file;
 in {
   imports = [ ./serve.nix ];
 
@@ -14,7 +15,7 @@ in {
     openFirewall = false;
     useRoutingFeatures = "server";
     # key generated with: `headscale preauthkeys create -u 1 -e 99y --reusable --tags tag:sys-relay`
-    authKeyFile = lib.mkIf config.site.apps.headscale.enabled config.site.secrets.tailscale-preauth.credential;
+    authKeyFile = lib.mkIf has-key config.site.secrets.tailscale-preauth.credential;
     extraUpFlags = [
       "--reset"
       "--accept-dns=false" # No need for MagicDNS

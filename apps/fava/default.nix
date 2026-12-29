@@ -6,9 +6,15 @@ let
 in {
   site.apps.fava.enabled = true;
 
+  # The ledger may not have been synced yet on a new host
+  systemd.paths.fava = {
+    wantedBy = [ "multi-user.target" ];
+    pathConfig.PathExists = bean-file;
+  };
   systemd.services.fava = {
     description = "Fava web interface for Beancount";
-    wantedBy = [ "multi-user.target" ];
+    # Otherwise the path unit restarts the old version during a switch
+    stopIfChanged = false;
     after = [ "network.target" ];
     serviceConfig = {
       ExecStart = "${pkgs.fava}/bin/fava -H 127.0.0.1 -p ${toString app.port} ${bean-file}";
