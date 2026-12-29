@@ -1,4 +1,7 @@
-"""What each person stores in Immich and SFTPGo, and a form to change their limits.
+"""What each person stores in Immich and SFTPGo, and forms to change their limits.
+
+People come from LLDAP: whoever may use an app is given an account there before they first sign in.
+Nobody's account or files are ever deleted here, whoever leaves LLDAP.
 
 SFTPGo's event hook says who adds each file to the shared folder; the folder itself says what is
 there now and how big it is, so a missed event costs only a name, never the total.
@@ -23,6 +26,11 @@ CACHE_SECONDS = 300
 SHARED = ENV["SHARED_DIR"].rstrip("/")
 HOME = ENV["HOME_DIR"].rstrip("/")
 ALBUM = ENV.get("SHARED_ALBUM", "Shared")
+ROSTER = ENV["ACCOUNTS_FILE"]
+# By app, the LLDAP groups Authelia lets in
+GROUPS = json.loads(ENV["APP_GROUPS"])
+ADMIN_GROUP = ENV["ADMIN_GROUP"]
+READ_ONLY = ["list", "download", "copy"]
 NO_PROXY = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
@@ -67,11 +75,44 @@ class Files:
             if len(page) < 500:
                 return found
 
-    def set_limit(self, username, size):
+    def change(self, username, alter):
         path = "/users/" + urllib.parse.quote(username, safe="")
         user = self.call("GET", path)
-        user["quota_size"] = size or 0
+        alter(user)
         self.call("PUT", path, user)
+
+    def set_limit(self, username, size):
+        self.change(username, lambda user: user.update(quota_size=size or 0))
+
+    def set_shared(self, username, may_add):
+        self.change(username, lambda user: user["permissions"].update({"/Shared": ["*"] if may_add else READ_ONLY}))
+
+    def folders(self):
+        return {folder["name"]: folder for folder in self.call("GET", "/folders?limit=500")}
+
+    def create(self, person):
+        name = person["id"]
+        there = self.folders()
+        for folder, path in (("shared", SHARED), ("immich", ENV["PHOTOS_DIR"])):
+            if folder not in there:
+                self.call("POST", "/folders", {"name": folder, "mapped_path": path})
+        self.call("POST", "/users", {
+            "username": name, "email": person["email"], "status": 1, "home_dir": f"{HOME}/{name}",
+            "quota_size": int(ENV["FILES_LIMIT"]),
+            "permissions": {"/": ["*"], "/Photos": READ_ONLY, "/Shared": READ_ONLY},
+            "virtual_folders": [
+                {"name": "shared", "virtual_path": "/Shared", "quota_size": int(ENV["SHARED_LIMIT"])},
+                {"name": "immich", "virtual_path": "/Photos", "subpath": name}]})
+
+    def recount_shared(self, size):
+        """SFTPGo counts only what passes through it, so files copied in on the disk need a scan"""
+        if self.folders().get("shared", {}).get("used_quota_size", 0) != size:
+            self.call("POST", "/quotas/folders/shared/scan")
+
+    def resets_limits(self):
+        """Whether a sign-in rule rewrites accounts each time, undoing what is set here"""
+        actions = self.call("GET", "/eventactions?limit=500")
+        return any(action["type"] == 13 and not action["options"].get("idp_config", {}).get("mode") for action in actions)
 
 
 class Photos:
@@ -82,7 +123,12 @@ class Photos:
                        {"x-api-key": read_secret("IMMICH_KEY_FILE")}, body)
 
     def users(self):
-        return self.call("GET", "/admin/users")
+        return self.call("GET", "/admin/users?withDeleted=true")
+
+    def create(self, person):
+        self.call("POST", "/admin/users", {
+            "email": person["email"], "name": person["displayName"] or person["id"], "storageLabel": person["id"],
+            "quotaSizeInBytes": int(ENV["PHOTOS_LIMIT"])})
 
     def set_limit(self, user_id, size):
         self.call("PATCH", f"/admin/users/{user_id}", {"quotaSizeInBytes": size})
@@ -179,28 +225,103 @@ class Ledger:
                         self.credit(file, username)
 
     def totals(self):
-        """Bytes in the shared folder by who added them, under None where that is not known"""
+        """Bytes in the shared folder by who added them, and those of nobody known by top-level folder"""
         with self.lock:
             owners = dict(self.db.execute("SELECT path, username FROM added"))
-        sizes = {}
+        sizes, unknown = {}, {}
         for file, size in walk(SHARED):
-            owner = owners.get(file)
-            sizes[owner] = sizes.get(owner, 0) + size
-        return sizes
+            if file in owners:
+                sizes[owners[file]] = sizes.get(owners[file], 0) + size
+            else:
+                top, below, _ = file[len(SHARED) + 1:].partition("/")
+                top = top if below else ""
+                unknown[top] = unknown.get(top, 0) + size
+        return sizes, unknown
+
+    def claim(self, top, username):
+        """Credit the files of nobody known in a top-level folder, or with no name those beside the folders"""
+        with self.lock, self.db:
+            owned = {path for path, in self.db.execute("SELECT path FROM added")}
+            for file, _ in walk(os.path.join(SHARED, top)):
+                if file not in owned and (top or os.path.dirname(file) == SHARED):
+                    self.credit(file, username)
 
 
 files, photos = Files(), Photos()
 ledger = None
 
 
-# -- Everyone, from both apps --
+# -- Everyone, from LLDAP and both apps --
 
 cache = {"at": 0, "state": None}
 cache_lock = threading.Lock()
+# What the last round of making accounts could not do
+account_problems = []
+
+
+def read_roster():
+    """LLDAP's people by username, its own admin aside, or None when that is not known"""
+    try:
+        if time.time() - os.path.getmtime(ROSTER) > 900:
+            return None
+        with open(ROSTER, encoding="utf-8") as file:
+            people = json.load(file)
+    except (OSError, ValueError):
+        return None
+    people = {person["id"]: {**person, "groups": [group["displayName"] for group in person["groups"]]} for person in people}
+    return {name: person for name, person in people.items() if "lldap_admin" not in person["groups"]} or None
+
+
+def may_use(app, person):
+    return bool(set(GROUPS[app]) & set(person["groups"]))
+
+
+def label(user, roster):
+    """Whose Immich account it is: it keeps the username as the storage label, and links sign-ins by email"""
+    if user.get("storageLabel") in (roster or {}):
+        return user["storageLabel"]
+    by_email = {person["email"].lower(): name for name, person in (roster or {}).items()}
+    return by_email.get(user["email"].lower()) or user.get("storageLabel") or user["email"]
+
+
+def make_accounts(roster):
+    """Give everyone in LLDAP the accounts they may use and lack, returning what went wrong"""
+    problems = []
+    apps = [(files, "files", lambda user: user["username"])]
+    if "IMMICH_KEY_FILE" in ENV:
+        apps.append((photos, "photos", lambda user: label(user, roster)))
+    for app, kind, owner in apps:
+        try:
+            there = {owner(user) for user in app.users()}
+            for name, person in roster.items():
+                # an admin login may be meant to see everything, so is set up by hand
+                if name in there or not may_use(kind, person) or ADMIN_GROUP in person["groups"]:
+                    continue
+                if not re.fullmatch(r"[a-z0-9][a-z0-9._-]*", name) or f"{HOME}/{name}" == SHARED:
+                    problems.append(f"{app.name}: {name} cannot be used as a folder's name, so has no account")
+                    continue
+                app.create(person)
+                print(f"Made {name} an account in the {app.name.lower()}", flush=True)
+                cache["at"] = 0
+        except Problem as problem:
+            problems.append(f"Accounts could not all be made. {problem}")
+    return problems
+
+
+def follow_roster():
+    done, at = None, 0
+    while True:
+        roster = read_roster()
+        # what someone deletes in an app comes back within the hour, what fails is tried again sooner
+        if roster and (roster != done or time.time() - at > (300 if account_problems else 3600)):
+            account_problems[:] = make_accounts(roster)
+            done, at = roster, time.time()
+            cache["at"] = 0
+        time.sleep(10)
 
 
 def gather():
-    problems, people = [], {}
+    problems, people = list(account_problems), {}
 
     def attempt(default, function):
         try:
@@ -210,18 +331,35 @@ def gather():
                 problems.append(str(problem))
             return default
 
+    roster = read_roster()
+    if roster is None:
+        problems.append("The central account list cannot be read, so new people are not being added")
+    for name, person in (roster or {}).items():
+        people[name] = {"name": name, "title": person["displayName"], "listed": True, "admin": ADMIN_GROUP in person["groups"],
+                        "may": {kind: may_use(kind, person) for kind in GROUPS}}
     if not os.path.isdir(SHARED):
         problems.append(f"There was no {SHARED} when this page started, so nothing shared is counted. "
                         "Once there is, restart storage-limits")
-    shared_files = ledger.totals()
-    for user in attempt([], files.users):
+    shared_files, unknown = ledger.totals()
+    accounts = attempt(None, files.users)
+    for user in accounts or []:
         name = user["username"]
         # a login whose home is not a person's folder, such as the admin's, has no space of its own
         own = user.get("home_dir", "").rstrip("/") == f"{HOME}/{name}"
-        if own or shared_files.get(name):
-            people[name] = {"name": name, "files": {
-                "used": user.get("used_quota_size", 0), "limit": user.get("quota_size") or None} if own else None}
-    shared_photos = {}
+        if not own and name not in people and not shared_files.get(name):
+            continue
+        person = people.setdefault(name, {"name": name})
+        shared = user["permissions"].get("/Shared")
+        person["files"] = {"used": user.get("used_quota_size", 0), "limit": user.get("quota_size") or None,
+                           "new": not user.get("last_login")} if own else None
+        if own and shared:
+            person["may_add"] = bool({"*", "upload"} & set(shared))
+    if accounts:
+        attempt(None, lambda: files.recount_shared(sum(shared_files.values()) + sum(unknown.values())))
+        if attempt(False, files.resets_limits):
+            problems.append("Storage app: a sign-in rule there resets everyone's files limit at each sign-in. "
+                            "Set its action to only create accounts, or delete the rule: this page makes them now")
+    shared_photos = None
     if "IMMICH_KEY_FILE" in ENV:
         users = attempt([], photos.users)
         shared_photos = attempt(None, photos.shared) if users else None
@@ -231,20 +369,22 @@ def gather():
         for user in users:
             if user.get("deletedAt"):
                 continue
-            # Immich keeps the username as the storage label, which is what SFTPGo's accounts are named
-            name = user.get("storageLabel") or user["email"]
-            person = people.setdefault(name, {"name": name, "files": None})
-            person["title"] = user.get("name")
+            name = label(user, roster)
+            person = people.setdefault(name, {"name": name})
+            person.setdefault("title", user.get("name"))
             person["photos"] = {"id": user["id"], "used": user.get("quotaUsageInBytes") or 0,
-                                "limit": user.get("quotaSizeInBytes")}
+                                "limit": user.get("quotaSizeInBytes"), "new": not user.get("oauthId")}
             person["shared_photos"] = (shared_photos or {}).get(user["id"], 0)
     else:
         problems.append("Photos app: no key yet, so photos are not shown")
     for name, person in people.items():
         person["shared_files"] = shared_files.pop(name, 0)
-    return {"people": sorted(people.values(), key=lambda person: person["name"].lower()),
-            "unknown": sum(shared_files.values()), "problems": problems, "at": time.time(),
-            "photos_known": shared_photos is not None and "IMMICH_KEY_FILE" in ENV}
+        person["gone"] = roster is not None and not person.get("listed")
+    # whoever has gone from both apps and LLDAP, yet added files
+    for name, count in shared_files.items():
+        people[name] = {"name": name, "shared_files": count, "gone": roster is not None}
+    return {"people": sorted(people.values(), key=lambda person: (person["gone"], person["name"].lower())),
+            "unknown": unknown, "problems": problems, "at": time.time(), "photos_known": shared_photos is not None}
 
 
 def state(fresh=False):
@@ -298,8 +438,11 @@ progress { display: block; width: 100%; height: 8px; border: 0; border-radius: 4
 progress::-webkit-progress-bar { background: var(--track); } progress::-webkit-progress-value { background: var(--accent); }
 progress::-moz-progress-bar { background: var(--accent); }
 .limit { display: flex; align-items: center; gap: .4rem; margin-top: .7rem; font-size: .9rem; }
-input { width: 5.5rem; font: inherit; padding: .35rem .5rem; border: 1px solid var(--soft); border-radius: 6px;
+input:not([type]), select { font: inherit; padding: .35rem .5rem; border: 1px solid var(--soft); border-radius: 6px;
   background: var(--bg); color: inherit; }
+input:not([type]) { width: 5.5rem; } input[type=checkbox] { width: 1.1rem; height: 1.1rem; accent-color: var(--ink); }
+.row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem;
+  border-top: 1px solid var(--line); padding: .7rem 0; overflow-wrap: anywhere; }
 button { font: inherit; font-weight: 600; padding: .4rem 1.1rem; border-radius: 6px; border: 1px solid var(--ink);
   background: var(--ink); color: var(--card); cursor: pointer; }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
@@ -308,9 +451,16 @@ button { font: inherit; font-weight: 600; padding: .4rem 1.1rem; border-radius: 
 """
 
 
-def space(kind, title, held, missing):
+def space(kind, title, person):
+    held = person.get(kind)
+    may = person.get("may", {}).get(kind)
+    group = html.escape(GROUPS[kind][0])
     if not held:
-        return f'<div><div class="label">{title}</div><p class="soft">{missing}</p></div>'
+        why = ("Set up by hand, being an admin login" if may and person["admin"] else "Account being made" if may
+               else f"Not in the {group} group" if may is False else "None")
+        return f'<div><div class="label">{title}</div><p class="soft">{why}</p></div>'
+    note = (f"Not in the {group} group, so cannot sign in" if may is False
+            else "Has not signed in yet" if held["new"] and not person["gone"] else "")
     used, limit = held["used"], held["limit"]
     over = limit is not None and used > limit
     figure = f"{size(used)} of {size(limit)}" if limit else f"{size(used)}, no limit"
@@ -318,45 +468,65 @@ def space(kind, title, held, missing):
     return f"""<div><div class="label">{title}</div>
 <div class="figure{' over' if over else ''}">{figure}{', over the limit' if over else ''}</div>{bar}
 <label class="limit">Limit <input name="{kind}" value="{in_tb(limit)}" inputmode="decimal" autocomplete="off"> TB</label>
-<input type="hidden" name="{kind}-was" value="{in_tb(limit)}"></div>"""
+<input type="hidden" name="{kind}-was" value="{in_tb(limit)}">{f'<p class="soft">{note}</p>' if note else ''}</div>"""
 
 
 def card(person, photos_known):
     e = html.escape
     name = person["name"]
     shared_photos = size(person.get("shared_photos", 0)) if photos_known else "not known"
-    editable = person["files"] or person.get("photos")
+    editable = person.get("files") or person.get("photos")
+    adds = "" if "may_add" not in person else f"""<label class="limit"><input type="checkbox" name="add" value="yes"\
+{' checked' if person['may_add'] else ''}> Can add and change files there</label>
+<input type="hidden" name="add-was" value="{'yes' if person['may_add'] else ''}">"""
+    gone = ('<p class="soft">Not in the central account list, so cannot sign in afresh. Nothing of theirs has been deleted.</p>'
+            if person["gone"] else "")
     title = person.get("title") or name
     login = "" if title.lower() == name.lower() else f' <span class="soft">{e(name)}</span>'
     return f"""<form class="card" method="post" action="/">
 <input type="hidden" name="name" value="{e(name)}">
-<div class="top"><h2>{e(title)}{login}</h2>{'<button>Save</button>' if editable else ''}</div>
+<div class="top"><h2>{e(title)}{login}</h2>{'<button>Save</button>' if editable else ''}</div>{gone}
 <div class="columns">
-{space("photos", "Own photos", person.get("photos"), "No photos account shown")}
-{space("files", "Own files", person["files"], "No files space of their own")}
+{space("photos", "Own photos", person)}
+{space("files", "Own files", person)}
 <div><div class="label">Added to Shared</div>
-<div class="figure">Files: {size(person["shared_files"])}<br>Photos: {shared_photos}</div></div>
+<div class="figure">Files: {size(person["shared_files"])}<br>Photos: {shared_photos}</div>{adds}</div>
 </div></form>"""
+
+
+def unclaimed(now):
+    """Files copied in on the disk, or before this page kept track, to say whose they are"""
+    if not now["unknown"]:
+        return ""
+    e = html.escape
+    choices = "".join(f'<option value="{e(person["name"])}">{e(person.get("title") or person["name"])}</option>'
+                      for person in now["people"])
+    rows = "".join(f"""<form class="row" method="post" action="/"><input type="hidden" name="claim" value="{e(top)}">
+<span><b>{e(top) if top else 'Files not in a folder'}</b> {size(count)}</span>
+<span><label>Count as <select name="name">{choices}</select></label> <button>Save</button></span></form>"""
+                   for top, count in sorted(now["unknown"].items(), key=lambda item: -item[1])[:100])
+    return f"""<section class="card"><h2>Shared files nobody is down for</h2>
+<p class="soft">These were copied straight onto the disk, or were there before this page kept track.</p>{rows}</section>"""
 
 
 def page(message=None):
     now = state()
     e = html.escape
     people = now["people"]
-    limits = [held["limit"] for person in people for held in (person["files"], person.get("photos")) if held]
+    limits = [held["limit"] for person in people for held in (person.get("files"), person.get("photos")) if held]
     promised = size(sum(limit or 0 for limit in limits)) + (
         ", and some have no limit" if None in limits else "")
-    shared = sum(person["shared_files"] for person in people) + now["unknown"]
+    shared = sum(person["shared_files"] for person in people) + sum(now["unknown"].values())
     notes = "".join(f'<p class="note" role="status">{e(note)}</p>' for note in ([message] if message else []) + now["problems"])
-    unknown = f", of which {size(now['unknown'])} was added before this page kept track" if now["unknown"] else ""
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Storage limits</title>
 <meta name="viewport" content="width=device-width, initial-scale=1"><style>:root {{ --accent: {e(ENV.get('ACCENT', '#F55927'))}; }}
 {STYLE}</style></head><body><main>
 <header><h1>Storage limits</h1><span class="soft">Counted at {time.strftime('%H:%M', time.localtime(now['at']))}.
 <a href="/?fresh">Count again</a></span></header>
-<p>Everyone's limits add up to {promised}. The shared folder holds {size(shared)}{unknown}.</p>{notes}
+<p>Everyone's limits add up to {promised}. The shared folder holds {size(shared)}.</p>{notes}
 {''.join(card(person, now['photos_known']) for person in people)}
-<p class="soft">A blank limit means no limit. A limit below what someone already has deletes nothing; it stops them adding more.
+{unclaimed(now)}
+<p class="soft">People are added and removed in the <a href="{e(ENV['USERS_URL'])}">central account list</a>. A blank limit means no limit. A limit below what someone already has deletes nothing; it stops them adding more.
 Photos in the shared album also count towards the limit of whoever added them. Shared files do not.</p>
 </main></body></html>"""
 
@@ -365,21 +535,35 @@ def save(form, who):
     person = next((person for person in state()["people"] if person["name"] == form.get("name")), None)
     if not person:
         raise Problem("There is no such person")
+    if "claim" in form:
+        if form["claim"] not in state()["unknown"]:
+            raise Problem("There is no such folder any more")
+        ledger.claim(form["claim"], person["name"])
+        cache["at"] = 0
+        return f"Saved. Those files now count as added by {person['name']}."
     changes = []
     for kind, app, key in (("photos", photos, lambda: person["photos"]["id"]), ("files", files, lambda: person["name"])):
         if kind in form and person.get(kind) and form[kind].strip() != form.get(f"{kind}-was"):
             changes.append((kind, app, key(), parse_limit(form[kind], kind)))
-    if not changes:
+    may_add = form.get("add", "")
+    regrant = "may_add" in person and may_add != form.get("add-was", may_add)
+    if not changes and not regrant:
         return "Nothing was changed"
-    saved = []
+    saved, kind = [], ""
     try:
         for kind, app, key, limit in changes:
             app.set_limit(key, limit)
             saved.append(f"{kind} limit is now {size(limit) if limit else 'off'}")
             print(f"{who} set the {kind} limit of {person['name']} to {limit}", flush=True)
+        if regrant:
+            kind = "shared"
+            files.set_shared(person["name"], may_add == "yes")
+            saved.append("access to Shared is now " + ("to add and change files" if may_add else "read only"))
+            print(f"{who} let {person['name']} {'change' if may_add else 'only read'} shared files", flush=True)
     except Problem as problem:
-        done = f" Before that, {person['name']}'s {saved[0]}." if saved else ""
-        raise Problem(f"The {kind} limit was not saved. {problem}.{done}") from problem
+        done = f" Before that, {person['name']}'s {' and '.join(saved)}." if saved else ""
+        what = "Access to Shared" if kind == "shared" else f"The {kind} limit"
+        raise Problem(f"{what} was not saved. {problem}.{done}") from problem
     finally:
         cache["at"] = 0
     return f"Saved. {person['name']}'s {' and '.join(saved)}."
@@ -445,4 +629,5 @@ if __name__ == "__main__":
     ledger = Ledger(os.path.join(ENV["STATE_DIRECTORY"], "shared.db"))
     events = ThreadingHTTPServer(("127.0.0.1", int(ENV["EVENTS_PORT"])), Events)
     threading.Thread(target=events.serve_forever, daemon=True).start()
+    threading.Thread(target=follow_roster, daemon=True).start()
     ThreadingHTTPServer(("127.0.0.1", int(ENV["PORT"])), Page).serve_forever()

@@ -1,4 +1,4 @@
-{ lib, site-lib, ... }:
+{ config, site-lib, ... }:
 
 {
   options.site.apps.storage-limits = site-lib.mkAppOption {
@@ -16,10 +16,14 @@
       optional = true;
       units = [ "storage-limits" ];
       description = "Immich API key, made by an Immich admin under Account Settings, API Keys, "
-        + "with the permissions adminUser.read, adminUser.update, album.read and asset.read";
+        + "with the permissions adminUser.create, adminUser.read, adminUser.update, album.read and asset.read";
     };
   };
   config.site.apps = {
+    lldap = {
+      clients = [ "storage-limits-accounts" ];
+      secrets.admin-password.units.storage-limits-accounts = config.site.apps.storage-limits.hosts;
+    };
     immich.clients = [ "storage-limits" ];
     sftpgo = {
       clients = [ "storage-limits" ];
