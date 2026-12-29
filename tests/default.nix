@@ -5,6 +5,9 @@ let
   pkgs = inputs.nixpkgs.legacyPackages.x86_64-linux;
   sites = import ./sites.nix { inherit lib mkSite; };
   refusals = import ./refusals.nix { inherit lib sites; };
+  story = import ./story.nix { inherit lib pkgs; };
+  written-stories = lib.mapAttrs' (file: _: lib.nameValuePair (lib.removeSuffix ".nix" file) (import (./stories + "/${file}") { inherit lib pkgs sites; }))
+    (lib.filterAttrs (_: type: type == "regular") (builtins.readDir ./stories));
   breakages = import ./breakages.nix { inherit lib sites; };
 in rec {
   inherit sites;
@@ -15,6 +18,10 @@ in rec {
     addressing = import ./addressing.nix { inherit lib pkgs; };
     refusals = lib.mapAttrs (_: refusal: refusal.system) refusals;
   };
+  stories = lib.mapAttrs (name: written: story ({ inherit name; } // written)) written-stories
+    // { installer = import ./installer { inherit pkgs inputs mkSite; }; };
+  # Run after pushing a release
+  mark-release = pkgs.writeShellScriptBin "mark-release" "${lib.getExe pkgs.git} rev-parse HEAD > tests/previous-release";
   # Evaluated in separate processes, as a hosted runner lacks the memory to do it in one
   build = pkgs.writeShellApplication {
     name = "build";
