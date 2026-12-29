@@ -5,7 +5,8 @@ if [ -z "$CONF_REPO_URL" ]; then
     git remote get-url origin |
     sed -E '
       /^https?:\/\//b                    # already OK → branch to end
-      s#^(ssh://)?([^@]+@)?([^/:]+)[:/](.+)$#https://\3/\4#
+      s#^ssh://([^@/]+@)?([^/:]+)(:[0-9]+)?/#https://\2/#
+      s#^([^@/]+@)?([^/:]+):([^/].*)$#https://\2/\3#
     '
   )
   export CONF_REPO_URL="$repo_url"
