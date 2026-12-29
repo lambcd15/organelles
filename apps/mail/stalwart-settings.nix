@@ -495,8 +495,7 @@ let
         inherit (relay) host port;
         protocol = "smtp";
         implicitTls = relay.port == 465;
-        authUsername = relay.username;
-        authSecret = file relay.secret-file;
+        auth = { "@type" = "Basic"; inherit (relay) username; secret = file relay.secret-file; };
       };
     })
     (update "MtaOutboundStrategy" {
