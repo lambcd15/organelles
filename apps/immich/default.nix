@@ -28,6 +28,8 @@ in {
         profileSigningAlgorithm = "none";
         storageLabelClaim = "preferred_username";
         storageQuotaClaim = "immich_quota";
+        # GiB, for new accounts only; change a person's own in Immich's user settings
+        defaultStorageQuota = 1536;
       };
       passwordLogin = {
         enabled = false;
