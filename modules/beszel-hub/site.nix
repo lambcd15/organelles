@@ -17,7 +17,10 @@
       publicKey = lib.mkOption {
         type = lib.types.str;
         default = "";
-        description = "Public key of the Beszel hub";
+        description = ''
+          Public key of the Beszel hub, shown when adding a system.
+          The agents don't run until it is set.
+        '';
       };
       extra-filesystems = lib.mkOption {
         type = lib.types.listOf lib.types.str;

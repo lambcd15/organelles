@@ -1,0 +1,6 @@
+$DOMAIN
+
+$TAGLINE
+
+Running here:
+$APPS_TEXT

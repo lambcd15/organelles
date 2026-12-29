@@ -92,14 +92,14 @@ let
   # envelope sender to the account's own addresses.
   catch-clauses = account:
     map (d: "sender_domain == ${quote d}") account.catches.domains
-    ++ map (d: "ends_with(sender_domain, ${quote ".${d}"})") account.catches.subdomains-of;
+    ++ map (d: "(ends_with(sender_domain, ${quote ".${d}"}) && !is_local_domain(sender_domain))") account.catches.subdomains-of;
   sender-label = "split_once(sender_domain, '.')";
   # Any account's own filing domain, whose label and parent spell the account
   own-filing-clause = "(${concatStringsSep " || " (map (d: "${sender-label}[1] == ${quote d}") filing)})"
     + " && ${sender-label}[0] + '@' + ${sender-label}[1] == authenticated_as";
   send-as =
     let clauses = optional (filing != [ ]) "(${own-filing-clause})"
-      ++ map (account: "(authenticated_as == ${quote account.canonical} && (${concatStringsSep " || " (catch-clauses account)}))")
+      ++ map (account: "(authenticated_as == ${quote account.canonical} && !is_local_address(sender) && (${concatStringsSep " || " (catch-clauses account)}))")
         (filter (account: catch-clauses account != [ ]) accounts);
     in if clauses == [ ] then "true" else "!(${concatStringsSep " || " clauses})";
   from-apps = "local_port == ${toString submission-port}";
@@ -251,8 +251,8 @@ let
   filing-sieve = ''
     require ["envelope", "envelope-dsn", "variables", "fileinto", "mailbox"];
     set "local" "";
-    if envelope :matches "orcpt" ${filed-at} { set "local" "''${1}"; }
-    elsif envelope :localpart :matches "orcpt" "*+*" { set "local" "''${2}"; }
+    if envelope :localpart :matches "orcpt" "*+*" { set "local" "''${2}"; }
+    ${lib.optionalString (filing-labels != [ ]) ''if envelope :matches "orcpt" ${filed-at} { set "local" "''${1}"; }''}
     if not string :is "''${local}" "" {
       if string :matches "''${local}" "*+*" { set "local" "''${1}"; }
       if string :matches "''${local}" "*.*.*" { set "a" "''${1}"; set "b" "''${2}"; set "c" "''${3}"; }
@@ -340,6 +340,8 @@ let
     (update "SystemSettings" {
       defaultHostname = hostname;
       defaultDomainId = domain-ref domain;
+      # The default also advertises POP3, which has no listener
+      services = lib.genAttrs [ "jmap" "imap" "smtp" "managesieve" "caldav" "carddav" "webdav" ] (_: { cleartext = false; });
     })
     (update "MtaSts" {
       inherit (mta-sts) mode;
@@ -495,8 +497,7 @@ let
         inherit (relay) host port;
         protocol = "smtp";
         implicitTls = relay.port == 465;
-        authUsername = relay.username;
-        authSecret = file relay.secret-file;
+        auth = { "@type" = "Basic"; inherit (relay) username; secret = file relay.secret-file; };
       };
     })
     (update "MtaOutboundStrategy" {

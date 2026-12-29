@@ -1,6 +1,5 @@
 # Everything particular to this site; the apps and modules stay generic
 {
-  hosts = [ "spitfire" ];
   domain = "tail7a4362.ts.net";
   dns.provider = "tailscale";
   # Each a machine in the tailnet, to share with other people's; Authelia comes with them

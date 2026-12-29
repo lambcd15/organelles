@@ -69,9 +69,6 @@ in {
     systemd.tmpfiles.settings."10-postgresql-ha" = {
       "/var/lib/patroni".d = { user = "postgres"; group = "postgres"; mode = "0700"; };
       "/var/lib/postgresql-ha".d = { user = "postgres"; group = "postgres"; mode = "0700"; };
-    } // lib.optionalAttrs config.services.patroni.softwareWatchdog {
-      # the module's udev rule misses a watchdog that already exists
-      "/dev/watchdog".z = { user = "postgres"; group = "postgres"; mode = "0600"; };
     };
 
     services.patroni = {
@@ -112,6 +109,8 @@ in {
         postgresql = {
           listen = lib.mkForce "*:${toString ports.postgres.port}";
           use_unix_socket = true;
+          # otherwise it waits minutes for the next checkpoint
+          basebackup.checkpoint = "fast";
           remove_data_directory_on_diverged_timelines = true;
           remove_data_directory_on_rewind_failure = true;
           authentication = {
@@ -159,6 +158,8 @@ in {
         exec ${lib.getExe pkgs.patroni} ${config-file}
       '';
       serviceConfig = {
+        # udev ignores a watchdog that already exists, and tmpfiles skips /dev during a switch
+        ExecStartPre = "-+${pkgs.coreutils}/bin/chown postgres:postgres /dev/watchdog";
         RuntimeDirectory = "postgresql-ha";
         RuntimeDirectoryMode = "0755";
         RuntimeDirectoryPreserve = true;
@@ -183,8 +184,8 @@ in {
         }
         misses=0 streaming= since=0 fresh=1
         while :; do
-          # Leave a switch's units to it, but for a first pass, which the trackers it starts wait on
-          if [ -z "$fresh" ] && switching; then sleep 1; continue; fi
+          # Don't touch units during a switch, unless the switch started this service and is waiting for it
+          if ! switching; then fresh=; elif [ -z "$fresh" ]; then sleep 1; continue; fi
           cluster=$(curl -sf --max-time 3 ${patroni-api}/cluster) || cluster='{"members": []}'
           primary=$(jq -r '.members[] | select(.role == "leader") | .name' <<<"$cluster")
           # The leader serves if preferred, else the most preferred member still running
@@ -220,7 +221,6 @@ in {
             fi
           ''}
           systemd-notify --ready
-          fresh=
           sleep 5
         done
       '';
@@ -239,6 +239,8 @@ in {
       wantedBy = [ "multi-user.target" ];
       wants = [ "postgresql-ha-role.service" "oidentd.service" ];
       after = [ "patroni.service" "postgresql-ha-role.service" "oidentd.service" ];
+      # started again whenever a tracking unit restarts
+      startLimitIntervalSec = 0;
       script = "${package}/bin/psql -d postgres -f ${setup-sql}";
       serviceConfig = {
         Type = "oneshot";

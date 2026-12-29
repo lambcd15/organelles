@@ -1,4 +1,4 @@
-{ config, lib, pkgs, ... }:
+{ config, lib, pkgs, site-lib, ... }:
 
 # Stalwart, its sign-in through Authelia, and the mail records dns-pooler asserts. Each start
 # applies the settings through stalwart-provision.nix, leaving no standing administrator.
@@ -20,10 +20,7 @@ let
   filing-script = "filing";
   dkim-domains = map (d: d.name) (lib.filter (d: d.signs) addressing.domains);
   dkim-selector = "stalwart";
-  dkim-record = name:
-    let record = ../../secrets/keys + "/dkim-${name}.txt";
-    in if builtins.pathExists record then lib.removeSuffix "\n" (builtins.readFile record)
-       else throw "mail: no DKIM key for ${name}; add dkim-${name}:dkim to secrets/scripts/init-keys.sh and run it";
+  dkim-record = name: site-lib.read-companion "keys/dkim-${name}.txt";
   credential = secret: secret.credentials.stalwart;
   file = secret: { "@type" = "File"; filePath = credential secret; };
   auth-domain = lib.removePrefix "https://" oidc.issuer;
@@ -113,6 +110,17 @@ let
       # The leader creates the roles its own generation lists, so a host deployed before it waits
       has_database() { PGCONNECT_TIMEOUT=5 psql -w -d ${user} -Atqc 'SELECT 1' >/dev/null 2>&1; }
       await "$PGHOST to create the ${user} database, as it does once it runs this generation" has_database
+      # Provisioning skips anything that needs the blob store until the next start
+      give_up_at=$((SECONDS + 180))
+      has_blob_store() {
+        local status
+        [ $SECONDS -lt $give_up_at ] || return 0
+        status=$(curl -sI -o /dev/null -w '%{http_code}' --max-time 5 --aws-sigv4 aws:amz:${blob-store.region}:s3 \
+          -K <(printf 'user = "${blob-store.access-key-id}:%s"' "$(<${credential blob-store.secret})") \
+          ${blob-store.endpoint}/${blob-store.bucket}/none) || return
+        [ "$status" = 404 ]
+      }
+      [ -s "$STATE_DIRECTORY/applied-settings.ndjson" ] || await "the blob store at ${blob-store.endpoint}" has_blob_store
       jq -n --arg host "$PGHOST" --argjson port "$PGPORT" '{
         "@type": "PostgreSql", $host, $port,
         database: "${user}", authUsername: "${user}", authSecret: {"@type": "None"}
