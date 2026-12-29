@@ -2,12 +2,12 @@
 # be reached and be deployed to. Without site.hosts nothing is any host's, so it holds no secrets.
 { inputs, site-lib }:
 
-name: { setup, site }:
+name: { modules, site }:
 
 let
   inherit (inputs.nixpkgs) lib;
-  modules = site-lib.modules-by-name;
-  hardware = lib.filter (module: lib.isPath module && lib.hasPrefix "hardware-" (baseNameOf module)) setup.modules;
+  inherit (site-lib) modules-by-name;
+  hardware = lib.filter (module: lib.isPath module && lib.hasPrefix "hardware-" (baseNameOf module)) modules;
 in lib.nixosSystem {
   system = "x86_64-linux";
   specialArgs = { inherit inputs site-lib; };
@@ -16,8 +16,8 @@ in lib.nixosSystem {
     inputs.agenix.nixosModules.default
     inputs.flake-utils-plus.nixosModules.autoGenFromInputs
     ./.
-    modules.system
-    modules.tailscale
+    modules-by-name.system
+    modules-by-name.tailscale
     {
       networking.hostName = name;
       site = {

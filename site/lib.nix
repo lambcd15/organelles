@@ -11,6 +11,10 @@ rec {
   groups-of = app: [ app.groups.primary ] ++ app.groups.extra
     ++ lib.optional (app.groups.admin != null) app.groups.admin;
   secrets-dir = secrets;
+  # Reads a public file stored alongside a secret
+  read-companion = path: let file = secrets-dir + "/${path}"; in
+    if builtins.pathExists file then lib.removeSuffix "\n" (builtins.readFile file)
+    else throw "secrets/${path} does not exist; create it with `nix run .#secrets`, then `git add secrets`";
   # agenix's rules for a site's declared secrets: each is encrypted to the admin and its recipients
   agenix-rules = site: let recipients = import (secrets-dir + "/recipients.nix"); in lib.mapAttrs (_: secret: {
     publicKeys = [ recipients.admin ]

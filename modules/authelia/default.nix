@@ -4,6 +4,7 @@ let
   authelia = config.site.apps.authelia;
   authelia-port = authelia.port;
   authelia-user = "authelia";
+  lldap = config.site.apps.lldap;
   inherit (config.site) databases ports;
   inherit (config.site.ha) voters;
   this-host = config.site.server.host;
@@ -28,6 +29,11 @@ in {
   imports = [ ./apps.nix ];
 
   site.apps.authelia.enabled = true;
+
+  assertions = [ {
+    assertion = lldap.enabled;
+    message = "authelia: LLDAP is required, but no host runs it; add the lldap module to the same host";
+  } ];
 
   services.authelia.instances.main = {
     enable = true;
@@ -104,13 +110,13 @@ in {
         };
       };
       authentication_backend.ldap = {
-        address = "ldap://{{ env \"DB_SERVING\" }}.internal:${toString config.services.lldap.settings.ldap_port}";
-        base_dn = config.services.lldap.settings.ldap_base_dn;
+        address = "ldap://{{ env \"DB_SERVING\" }}.internal:${toString lldap.ports.ldap.port}";
+        base_dn = lldap.base-dn;
         users_filter = "(&({username_attribute}={input})(objectClass=person))";
         groups_filter = "(member={dn})";
         # From the base, the group filter would reach users too, whose missing member LLDAP warns of
         additional_groups_dn = "ou=groups";
-        user = "uid=${config.services.lldap.settings.ldap_user_dn},ou=people,${config.services.lldap.settings.ldap_base_dn}";
+        user = "uid=${lldap.admin-user},ou=people,${lldap.base-dn}";
       };
       storage.postgres = {
         address = lib.head postgres;
@@ -167,7 +173,7 @@ in {
     # its LDAP check at startup is fatal, and LLDAP may still be starting
     serviceConfig.ExecStartPre = lib.mkBefore [
       (pkgs.writeShellScript "authelia-await-ldap" ''
-        until (: </dev/tcp/"$DB_SERVING".internal/${toString config.services.lldap.settings.ldap_port}) 2>/dev/null; do sleep 1; done
+        until (: </dev/tcp/"$DB_SERVING".internal/${toString lldap.ports.ldap.port}) 2>/dev/null; do sleep 1; done
       '')
     ];
   };

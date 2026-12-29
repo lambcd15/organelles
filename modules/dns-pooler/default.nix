@@ -94,6 +94,12 @@ let
   # A fixed path, so a changed configuration reloads rather than changing the unit
   config-path = "/etc/dns-pooler/config.toml";
 in lib.mkIf (dns.provider != "tailscale") {
+  assertions = [ {
+    assertion = pooled-names == [ ] || dns.provider == "bunny";
+    message = "site.ha.preference requires DNS pools, as several hosts serve ${toString pooled-names}, "
+      + "but only the bunny provider supports them; use that provider, or remove site.ha.preference";
+  } ];
+
   site.status.units = [ {
     id = "dns-pooler";
     name = "dns-pooler";

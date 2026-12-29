@@ -8,7 +8,7 @@
 let
   inherit (config.site.meilisearch) host url keys;
   inherit (config.site.ports.meilisearch) port;
-  uid = name: lib.removeSuffix "\n" (builtins.readFile (site-lib.secrets-dir + "/keys/meilisearch-${name}.uid"));
+  uid = name: site-lib.read-companion "keys/meilisearch-${name}.uid";
   # Named site:<name>, so keys no longer declared are recognised and removed
   wanted = lib.mapAttrsToList (name: indexes: {
     uid = uid name;

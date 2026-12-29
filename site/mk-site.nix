@@ -120,7 +120,7 @@ in flake-utils-plus.lib.mkFlake {
     hosts);
 
   minimalConfigurations = builtins.mapAttrs
-    (name: setup: import ./minimal.nix { inherit inputs site-lib; } name { inherit setup; inherit (host-systems.${name}.config) site; })
+    (name: setup: import ./minimal.nix { inherit inputs site-lib; } name { modules = common ++ setup.modules; inherit (host-systems.${name}.config) site; })
     hosts;
 
   deploy.nodes = (builtins.mapAttrs

@@ -329,7 +329,13 @@ in {
       '';
     };
     storage = {
-      primary = capacities "The primary Garage's hosts, by the bytes each offers. Each holds every blob.";
+      primary = capacities "The primary Garage's hosts, by the bytes each offers. Each holds every blob." // {
+        default = { };
+        apply = capacity: if capacity != { } then capacity
+          else if hosted then throw "site.mail.storage.primary is empty; set it to a host that stores mail and the number of bytes it may use"
+          else if config.site.apps.mail.enabled then throw "site.mail.domains is empty; add site.mail.domains.\"${config.site.domain}\", or remove the mail app"
+          else capacity;
+      };
       overflow = mkOption {
         type = types.attrsOf types.ints.positive;
         default = { };
@@ -378,6 +384,6 @@ in {
     ];
     well-known = lib.mkIf config.site.apps.mail.enabled { jmap = "${config.site.apps.mail.url}/.well-known/jmap"; }; # RFC 8620 §2.2
     ports.meilisearch.clients.stalwart = hosts;
-    secrets."${config.site.dns.provider}-dns-key".units.stalwart = hosts;
+    secrets = lib.mkIf (config.site.dns.provider != "tailscale") { "${config.site.dns.provider}-dns-key".units.stalwart = hosts; };
   };
 }

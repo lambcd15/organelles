@@ -9,7 +9,7 @@ let
   this-host = config.site.server.host;
   address = name: config.site.mesh.addresses.${name};
   key-file = name: site-lib.secrets-dir + "/keys/wg-${name}.pub";
-  public-key = name: lib.removeSuffix "\n" (builtins.readFile (key-file name));
+  public-key = name: site-lib.read-companion "keys/wg-${name}.pub";
   mesh-servers = lib.unique (map (listener: listener.unit) (lib.filter (listener:
     listener.exposure == "mesh" && listener.unit != null && lib.elem this-host listener.hosts)
     config.site.listeners));

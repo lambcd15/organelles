@@ -20,10 +20,7 @@ let
   filing-script = "filing";
   dkim-domains = map (d: d.name) (lib.filter (d: d.signs) addressing.domains);
   dkim-selector = "stalwart";
-  dkim-record = name:
-    let record = site-lib.secrets-dir + "/keys/dkim-${name}.txt";
-    in if builtins.pathExists record then lib.removeSuffix "\n" (builtins.readFile record)
-       else throw "mail: no DKIM key for ${name}; make one with `nix run .#secrets -- keys`";
+  dkim-record = name: site-lib.read-companion "keys/dkim-${name}.txt";
   credential = secret: secret.credentials.stalwart;
   file = secret: { "@type" = "File"; filePath = credential secret; };
   auth-domain = lib.removePrefix "https://" oidc.issuer;

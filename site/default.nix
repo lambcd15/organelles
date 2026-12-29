@@ -69,7 +69,9 @@ in {
       key = lib.mkOption {
         type = lib.types.attrs;
         readOnly = true;
-        default = config.site.secrets."${config.site.dns.provider}-dns-key";
+        default = if config.site.dns.provider == "tailscale"
+          then throw "site.dns.provider is tailscale, which does not support adding DNS records, as hosted mail requires; use a domain with another provider"
+          else config.site.secrets."${config.site.dns.provider}-dns-key";
         defaultText = lib.literalMD "the `<provider>-dns-key` secret";
         description = "The provider's API key, as a declared secret";
       };
@@ -291,6 +293,13 @@ in {
       message = "site.apps: ${lib.concatStringsSep "; " (lib.mapAttrsToList (subdomain: claimants:
         "subdomain ${subdomain} claimed by ${lib.concatMapStringsSep ", " (claim: claim.name) claimants}") contested)}; "
         + "subdomains share one domain, so give one of them a distinct name in its site.nix";
-    } ];
+    } (let
+      inherit (config.site) domain;
+      full = lib.filter (record: record.name == domain || lib.hasSuffix ".${domain}" record.name) config.site.dns.records;
+    in {
+      assertion = full == [ ];
+      message = "site.dns.records: ${lib.concatMapStringsSep ", " (record: record.name) full} should be relative to ${domain}, "
+        + "such as www for www.${domain}, and @ for the domain itself";
+    }) ];
   };
 }

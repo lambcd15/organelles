@@ -22,6 +22,7 @@ let
       lib.elem this-host (hosts-of entry)
       && (!entry.secret.optional || builtins.pathExists entry.secret.file))
     all-secrets);
+  missing = map (secret: secret.path) (lib.filter (secret: !builtins.pathExists secret.file) installed);
   units-here = secret: if lib.isList secret.units then secret.units
     else lib.attrNames (lib.filterAttrs (_: hosts: lib.elem this-host hosts) secret.units);
 in {
@@ -56,8 +57,13 @@ in {
   };
 
   config = {
+    # only thrown when a file is read, as the secrets tool needs the names first
     age.secrets = lib.listToAttrs (map (secret: lib.nameValuePair secret.file-name {
-      inherit (secret) file owner group mode;
+      inherit (secret) owner group mode;
+      file = lib.throwIf (missing != [ ])
+        ("${this-host} needs secrets that do not exist: ${lib.concatMapStringsSep ", " (path: "secrets/${path}") missing}; "
+          + "create them with `nix run .#secrets`, then `git add secrets`")
+        secret.file;
     }) installed);
 
     systemd.services = lib.mkMerge (lib.concatMap (secret: map (unit: {

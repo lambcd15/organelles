@@ -13,9 +13,8 @@ let
   region = "garage";
   inherit (config.site.mail) storage;
   ports = config.site.apps.mail.ports;
-  keys = site-lib.secrets-dir + "/keys";
   address = host: config.site.mesh.addresses.${host};
-  sidecar = name: lib.removeSuffix "\n" (builtins.readFile (keys + "/${name}"));
+  sidecar = name: site-lib.read-companion "keys/${name}";
   node-id = host: sidecar "garage-node-${host}.pub";
   cluster-of = capacity-bytes: {
     inherit capacity-bytes;
