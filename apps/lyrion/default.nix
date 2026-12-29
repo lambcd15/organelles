@@ -35,6 +35,8 @@ in {
     package = patched-slimserver;
   };
 
+  systemd.tmpfiles.rules = lib.mkIf (!config.services.jellyfin.enable) [ "d ${music-dir} 0775 root users - -" ];
+
   systemd.services.slimserver = {
     path = [ pkgs.yt-dlp pkgs.deno ];
     serviceConfig = {
@@ -105,7 +107,7 @@ in {
       disable-user-service-publishing = false;
     };
   };
-  site.ports.mdns.unit = "avahi-daemon";
+  site.ports.mdns = { unit = "avahi-daemon"; hosts = [ config.site.server.host ]; };
 
   # The address is read at start, so a DHCP change needs a restart to follow.
   systemd.services.lyrion-mdns-alias = {

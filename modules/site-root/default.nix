@@ -1,6 +1,7 @@
 { config, lib, pkgs, site-lib, ... }:
 
 let
+  inherit (config.site) home;
   # the template test of whether the visitor's groups may use an app
   access-of = app:
     "(or (not $groups) (any ${lib.concatMapStringsSep " " (group: ''(contains "${group}" $groups)'') (site-lib.groups-of app)}))";
@@ -29,6 +30,7 @@ let
   static-root = pkgs.runCommand "static-root" { nativeBuildInputs = [ pkgs.gettext ]; } ''
       export DOMAIN='${config.site.domain}'
       export ACCENT='${config.site.accent.primary}'
+      export TAGLINE=${lib.escapeShellArg home.tagline}
       ${apps-env-export}
       export APPS_TEXT=$(cat <<'HEREDOC'
       ${lib.concatStringsSep "\n" (map (app: "• ${app.name} (${app.description})")
@@ -38,13 +40,15 @@ let
       apply_template() {
           for file in "$@"; do
               tmpout=$(mktemp)
-              envsubst '$DOMAIN $ACCENT $APPS_TEXT $WELCOME $GUIDES ${app-env-vars}' < "$file" > "$tmpout"
+              envsubst '$DOMAIN $ACCENT $TAGLINE $APPS_TEXT $WELCOME $GUIDES ${app-env-vars}' < "$file" > "$tmpout"
               mv "$tmpout" "$file"
           done
       }
       mkdir -p $out
       cp -r ${config.site.assets}/site-root/* $out
       cd $out
+      cp ${home.text} index.txt
+      cat ${home.welcome} ${lib.optionalString config.site.apps.authelia.enabled "login.html"} > welcome-public.html
       apply_template index.txt welcome-public.html welcome-private.html
       cp index.html index-public.html
       export WELCOME=`sed 's/^/            /g' welcome-public.html`
@@ -52,7 +56,7 @@ let
       cp index.html index-private.html
       export WELCOME=`sed 's/^/            /g' welcome-private.html`
       apply_template index-private.html
-      rm index.html welcome-public.html welcome-private.html
+      rm index.html login.html welcome-public.html welcome-private.html
       touch guides.html
       ${lib.concatMapStrings (app: ''
         URL=${lib.escapeShellArg app.domain} SUBDOMAIN=${lib.escapeShellArg app.subdomain} \

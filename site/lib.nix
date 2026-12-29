@@ -1,4 +1,7 @@
-{ lib }:
+{ lib
+, secrets ? ../secrets # the site's encrypted files, and the public ones beside them
+, modules ? [ ] # folders of the site's own apps and modules
+}:
 
 # The framework every app's and module's site.nix declares its metadata with: the app option
 # and the listener shape, and constructors for the common listeners.
@@ -7,10 +10,22 @@ rec {
   id-of = name: lib.toLower (lib.replaceStrings [ " " ] [ "-" ] name);
   groups-of = app: [ app.groups.primary ] ++ app.groups.extra
     ++ lib.optional (app.groups.admin != null) app.groups.admin;
-  # Each site.nix in a folder under the roots: every app's and module's metadata
-  site-modules = roots: lib.concatMap (root: lib.concatMap (name:
-      lib.optional (builtins.pathExists (root + "/${name}/site.nix")) (root + "/${name}/site.nix"))
-    (lib.attrNames (builtins.readDir root))) roots;
+  secrets-dir = secrets;
+  # Reads a public file stored alongside a secret
+  read-companion = path: let file = secrets-dir + "/${path}"; in
+    if builtins.pathExists file then lib.removeSuffix "\n" (builtins.readFile file)
+    else throw "secrets/${path} does not exist; create it with `nix run .#secrets`, then `git add secrets`";
+  # agenix's rules for a site's declared secrets: each is encrypted to the admin and its recipients
+  agenix-rules = site: let recipients = import (secrets-dir + "/recipients.nix"); in lib.mapAttrs (_: secret: {
+    publicKeys = [ recipients.admin ]
+      ++ map (host: recipients.hosts.${host}) (if secret.recipients == null then site.hosts else secret.recipients);
+  }) site.secret-files;
+  # Every app and module by name, the site's own replacing any here of the same name
+  modules-by-name = lib.mergeAttrsList (map (root:
+    lib.mapAttrs' (entry: _: lib.nameValuePair (lib.removeSuffix ".nix" entry) (root + "/${entry}")) (builtins.readDir root))
+    ([ ../apps ../modules ] ++ modules));
+  # The metadata of each, whether or not any host runs it
+  site-modules = lib.filter builtins.pathExists (map (module: module + "/site.nix") (lib.attrValues modules-by-name));
   secret-dirs = { key = "keys"; credential = "credentials"; password = "passwords"; oidc = "oidc"; };
   # The shape every secret is declared in
   secret = { prefix ? null, kind ? null, file-name ? null, as ? null }: lib.types.submodule ({ name, config, ... }: {
@@ -119,7 +134,7 @@ rec {
       file = lib.mkOption {
         type = lib.types.path;
         readOnly = true;
-        default = ../secrets + "/${config.path}";
+        default = secrets-dir + "/${config.path}";
         description = "The encrypted file";
       };
     };
@@ -313,7 +328,7 @@ rec {
       };
       exposure = lib.mkOption {
         type = lib.types.enum [ "local" "mesh" "public" ];
-        defaultText = lib.literalMD "the mesh when the app runs on several hosts, else local";
+        defaultText = lib.literalMD "the mesh when the app runs on several hosts, or has clients on another, else local";
         description = "Who may reach the main listener; see `ports`";
       };
       clients = lib.mkOption {

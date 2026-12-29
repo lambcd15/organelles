@@ -4,7 +4,7 @@
 # to Caddy as they come. Each has to be defined in the tailnet's admin console, and the host
 # tagged. Names under the machine's own, photos.nas.tail1234.ts.net, would need neither, once
 # Tailscale has them: https://github.com/tailscale/tailscale/issues/1196
-# Services cannot be shared with other tailnets, so the apps that are to be have ./nodes.nix.
+# Services cannot be shared with other tailnets, so ./nodes.nix makes shared apps machines instead.
 
 let
   inherit (config.site) dns domain hosts tailnet;

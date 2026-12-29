@@ -12,6 +12,19 @@
     clients = [ "lldap-groups" ];
     ports.ldap = { port = 3890; exposure = "mesh"; };
     extraOptions = {
+      base-dn = lib.mkOption {
+        type = lib.types.str;
+        readOnly = true;
+        default = lib.concatMapStringsSep "," (dc: "dc=" + dc) (lib.splitString "." config.site.domain);
+        defaultText = lib.literalMD "from the site's domain";
+        description = "LLDAP's base DN, for clients on any host";
+      };
+      admin-user = lib.mkOption {
+        type = lib.types.str;
+        readOnly = true;
+        default = "admin";
+        description = "LLDAP's administrator, which clients bind as";
+      };
       standalone-groups = lib.mkOption {
         type = lib.types.listOf lib.types.str;
         default = [ ];

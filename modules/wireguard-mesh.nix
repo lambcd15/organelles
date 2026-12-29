@@ -1,4 +1,4 @@
-{ config, lib, pkgs, ... }:
+{ config, lib, pkgs, site-lib, ... }:
 
 # A static mesh for inter-node traffic, off the tailnet so it depends on no
 # service the cluster hosts.
@@ -8,8 +8,8 @@ let
   inherit (config.site.ports.wireguard) port;
   this-host = config.site.server.host;
   address = name: config.site.mesh.addresses.${name};
-  key-file = name: ../secrets/keys + "/wg-${name}.pub";
-  public-key = name: lib.removeSuffix "\n" (builtins.readFile (key-file name));
+  key-file = name: site-lib.secrets-dir + "/keys/wg-${name}.pub";
+  public-key = name: site-lib.read-companion "keys/wg-${name}.pub";
   mesh-servers = lib.unique (map (listener: listener.unit) (lib.filter (listener:
     listener.exposure == "mesh" && listener.unit != null && lib.elem this-host listener.hosts)
     config.site.listeners));
@@ -27,7 +27,7 @@ in
   assertions = [
     { assertion = unkeyed == [ ];
       message = "wireguard-mesh: no key for ${lib.concatStringsSep ", " unkeyed}; "
-                + "run `./secrets/make.sh wireguard`, then `git add secrets/keys`";
+                + "run `nix run .#secrets -- wireguard`, then `git add secrets/keys`";
     }
     (let collided = lib.filter
            (name: lib.any (other: other != name && address other == address name) hosts)

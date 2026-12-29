@@ -2,12 +2,17 @@
 
 let
   app = config.site.apps.syncthing;
-  ldap-port = config.services.lldap.settings.ldap_port;
+  lldap = config.site.apps.lldap;
   domain = config.site.domain;
   public-domain = "public.${domain}";
   my-computers = [ "tranquillity" "demure" "ict1634" ];
 in {
   site.apps.syncthing.enabled = true;
+
+  assertions = [ {
+    assertion = lldap.enabled;
+    message = "syncthing: sign-in requires LLDAP, but no host runs it; add the lldap module to a host";
+  } ];
 
   services.syncthing = {
     enable = true;
@@ -21,10 +26,10 @@ in {
       };
       # its address follows the serving host, set by syncthing-init's postStart
       ldap = {
-        bindDN = "uid=%s,ou=people,${config.services.lldap.settings.ldap_base_dn}";
+        bindDN = "uid=%s,ou=people,${lldap.base-dn}";
         transport = "nontls";
-        searchBaseDN = "ou=people,${config.services.lldap.settings.ldap_base_dn}";
-        searchFilter = "(|${lib.concatMapStrings (group: "(memberof=cn=${group},ou=groups,${config.services.lldap.settings.ldap_base_dn})") (site-lib.groups-of app)})";
+        searchBaseDN = "ou=people,${lldap.base-dn}";
+        searchFilter = "(|${lib.concatMapStrings (group: "(memberof=cn=${group},ou=groups,${lldap.base-dn})") (site-lib.groups-of app)})";
       };
       devices = {
         "tranquillity" = { id = "VXWXMXK-MWENVPV-PV75JQH-45OP44F-QMPH645-JVWGJB2-C2GKHSV-QARV5A2"; };
@@ -75,10 +80,14 @@ in {
       echo "No host serves LLDAP yet; its address is set once one does"
       exit 0
     fi
-    address="$DB_SERVING.internal:${toString ldap-port}"
-    ${lib.getExe pkgs.jq} -n --arg address "$address" '{ $address }' |
-      ${lib.getExe pkgs.curl} -sSf -H "@$RUNTIME_DIRECTORY/headers" -X PATCH -d @- \
-        http://${config.services.syncthing.guiAddress}/rest/config/ldap
+    api() { ${lib.getExe pkgs.curl} -sSf -H "@$RUNTIME_DIRECTORY/headers" "''${@:2}" "http://${config.services.syncthing.guiAddress}/rest/$1"; }
+    address="$DB_SERVING.internal:${toString lldap.ports.ldap.port}"
+    ${lib.getExe pkgs.jq} -n --arg address "$address" '{ $address }' | api config/ldap -X PATCH -d @-
+    # LDAP settings are only read at startup
+    if [ "$address" != "$(cat "$HOME/.ldap-address" 2>/dev/null)" ]; then
+      echo "$address" > "$HOME/.ldap-address"
+      api system/restart -X POST
+    fi
   '';
   users.users = (lib.mkIf config.services.caddy.enable {
     syncthing = {
