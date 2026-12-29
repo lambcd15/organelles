@@ -38,6 +38,7 @@
       # ];
     };
   };
+  monitoring.others.r720 = "192.168.0.202:9100";
   front-screen.time-zone = "Australia/Perth";
   drive-health.report-at = "Mon 07:00 Australia/Perth";
   accent = {
