@@ -70,6 +70,24 @@ in {
       ${unit}.serviceConfig.LoadCredential = [ "${secret.credential-name}:${secret.decrypted}" ];
     }) (units-here secret)) installed);
 
+    # agenix only warns, but the switch hangs without the mesh key
+    system.preSwitchChecks.secrets = ''
+      identities=()
+      for key in ${lib.escapeShellArgs config.age.identityPaths}; do
+        [ ! -r "$key" ] || identities+=(--identity "$key")
+      done
+      unreadable=""
+      for secret in ${lib.escapeShellArgs (map (secret: "${config.age.secrets.${secret.file-name}.file}:secrets/${secret.path}") installed)}; do
+        ${config.age.ageBin} --decrypt "''${identities[@]}" --output /dev/null "''${secret%%:*}" 2>/dev/null || unreadable+=" ''${secret#*:}"
+      done
+      if [ -n "$unreadable" ]; then
+        echo "${this-host} cannot decrypt$unreadable. Check that secrets/recipients.nix has its SSH host key:"
+        cat ${lib.escapeShellArgs (map (key: "${key}.pub") config.age.identityPaths)} 2>/dev/null || true
+        echo "Then re-encrypt the secrets with \`nix run .#secrets -- agenix -r\` and commit them."
+        exit 1
+      fi
+    '';
+
     assertions = map (secret: {
       assertion = secret.recipients == null || lib.elem this-host secret.recipients;
       message = "site: secrets/${secret.path} is installed on ${this-host} but encrypted only to "

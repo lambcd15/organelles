@@ -6,6 +6,7 @@ let
   rules = site-lib.agenix-rules site;
   declared = lib.mapAttrs (path: secret: {
     inherit (secret) description;
+    recipients = rules.${path}.publicKeys;
     generate = if secret.kind == "key" then secret.generate else null;
     used = lib.elem path site.secrets-in-use;
   }) site.secret-files;

@@ -61,6 +61,30 @@ function list_oidc() {
     [ "$listed" -eq 1 ] || printf '  %s none\n' "$mark_absent"
 }
 
+# An age file's header names each SSH key by the start of its SHA-256.
+function stale_secrets() {
+    local key secret keys expected actual
+    local -A tags
+    while IFS= read -r key; do
+        tags[$key]="$(cut -d' ' -f2 <<<"$key" | base64 -d | openssl dgst -sha256 -binary | head -c 4 | base64 | tr -d =)"
+    done < <(jq -r '[.[].recipients[] | select(startswith("ssh-"))] | unique[]' "$SITE_SECRETS")
+    while IFS= read -r secret; do
+        [ -e "$secrets_dir/$secret" ] || continue
+        mapfile -t keys < <(jq -r --arg path "$secret" '.[$path].recipients[] | select(startswith("ssh-"))' "$SITE_SECRETS")
+        expected="$(for key in "${keys[@]}"; do echo "${tags[$key]}"; done | sort -u)"
+        actual="$(LC_ALL=C sed -n '/^---/q; s/^-> ssh-[a-z0-9]* \([^ ]*\).*/\1/p' "$secrets_dir/$secret" | sort -u)"
+        [ "$expected" = "$actual" ] || printf '%s\n' "$secret"
+    done < <(used_secrets .)
+}
+
+function report_stale() {
+    local stale="$1"
+    [ -n "$stale" ] || return 0
+    printf '\n%s~ encrypted to other keys than recipients.nix gives them:%s\n%s\n' \
+           "$colour_partial" "$colour_off" "$(sed 's/^/    /' <<<"$stale")"
+    printf 'Re-encrypt every secret with \e[36msecrets agenix -r\e[0m\n'
+}
+
 function list_all() {
     local spec command script summary listing present absent partial total
     listing=""
@@ -91,6 +115,7 @@ function list_all() {
         printf '\n%s✓ all %d present%s\n' \
                "$colour_present" "$total" "$colour_off"
     fi
+    report_stale "$(stale_secrets)"
 }
 
 # Apps whose OIDC credentials are declared but the directory lacks.
@@ -135,12 +160,14 @@ function make_all() {
     # left unset is reported rather than treated as done.
     # Counted from the per-secret lines only: list_all's own summary carries a
     # ✗ too, which would inflate this by one.
-    local absent
+    local absent stale
+    stale="$(stale_secrets)"
+    report_stale "$stale"
     absent="$(list_all | grep -F '✗' | grep -c '^  ' || true)"
     if [ "$absent" -gt 0 ]; then
         printf '%s~ %d still unset; see secrets --list%s\n' \
                "$colour_partial" "$absent" "$colour_off"
-    elif [ "$made" -eq 0 ]; then
+    elif [ "$made" -eq 0 ] && [ -z "$stale" ]; then
         printf '%s✓ nothing to do%s\n' "$colour_present" "$colour_off"
     fi
     return 0
