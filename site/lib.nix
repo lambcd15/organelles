@@ -328,7 +328,7 @@ rec {
       };
       exposure = lib.mkOption {
         type = lib.types.enum [ "local" "mesh" "public" ];
-        defaultText = lib.literalMD "the mesh when the app runs on several hosts, else local";
+        defaultText = lib.literalMD "the mesh when the app runs on several hosts, or has clients on another, else local";
         description = "Who may reach the main listener; see `ports`";
       };
       clients = lib.mkOption {
