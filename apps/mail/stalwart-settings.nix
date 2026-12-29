@@ -92,14 +92,14 @@ let
   # envelope sender to the account's own addresses.
   catch-clauses = account:
     map (d: "sender_domain == ${quote d}") account.catches.domains
-    ++ map (d: "ends_with(sender_domain, ${quote ".${d}"})") account.catches.subdomains-of;
+    ++ map (d: "(ends_with(sender_domain, ${quote ".${d}"}) && !is_local_domain(sender_domain))") account.catches.subdomains-of;
   sender-label = "split_once(sender_domain, '.')";
   # Any account's own filing domain, whose label and parent spell the account
   own-filing-clause = "(${concatStringsSep " || " (map (d: "${sender-label}[1] == ${quote d}") filing)})"
     + " && ${sender-label}[0] + '@' + ${sender-label}[1] == authenticated_as";
   send-as =
     let clauses = optional (filing != [ ]) "(${own-filing-clause})"
-      ++ map (account: "(authenticated_as == ${quote account.canonical} && (${concatStringsSep " || " (catch-clauses account)}))")
+      ++ map (account: "(authenticated_as == ${quote account.canonical} && !is_local_address(sender) && (${concatStringsSep " || " (catch-clauses account)}))")
         (filter (account: catch-clauses account != [ ]) accounts);
     in if clauses == [ ] then "true" else "!(${concatStringsSep " || " clauses})";
   from-apps = "local_port == ${toString submission-port}";
