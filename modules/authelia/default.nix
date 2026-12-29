@@ -42,8 +42,6 @@ in {
     # loaded as credentials by the authelia module itself
     secrets = let secrets = authelia.secrets; in {
       jwtSecretFile = secrets.jwt.decrypted;
-      oidcHmacSecretFile = secrets.oidc-hmac.decrypted;
-      oidcIssuerPrivateKeyFile = secrets."oidc-issuer.pem".decrypted;
       sessionSecretFile = secrets.session.decrypted;
       storageEncryptionKeyFile = secrets.storage.decrypted;
     };
@@ -136,21 +134,6 @@ in {
         disable_require_tls = true;
         disable_starttls = true;
       };
-      identity_providers.oidc = {
-        cors = {
-          endpoints = [ "authorization" "token" "revocation" "introspection" "userinfo" ];
-          allowed_origins_from_client_redirect_uris = true;
-        };
-        authorization_policies.default = {
-          default_policy = "one_factor";
-          rules = [
-            {
-              policy = "deny";
-              subject = "group:lldap_strict_readonly";
-            }
-          ];
-        };
-      };
       # Necessary for Caddy integration
       # See https://www.authelia.com/integration/proxies/caddy/#implementation
       server.endpoints.authz.forward-auth.implementation = "ForwardAuth";
@@ -170,12 +153,22 @@ in {
 
   systemd.services.authelia-main = {
     after = [ "lldap.service" ];
-    # its LDAP check at startup is fatal, and LLDAP may still be starting
-    serviceConfig.ExecStartPre = lib.mkBefore [
-      (pkgs.writeShellScript "authelia-await-ldap" ''
-        until (: </dev/tcp/"$DB_SERVING".internal/${toString lldap.ports.ldap.port}) 2>/dev/null; do sleep 1; done
-      '')
-    ];
+    serviceConfig = {
+      RuntimeDirectory = "authelia-main";
+      EnvironmentFile = [ "-%t/authelia-main/environment" ];
+      ExecStartPre = lib.mkBefore [
+        # its LDAP check at startup is fatal, and LLDAP may still be starting
+        (pkgs.writeShellScript "authelia-await-ldap" ''
+          until (: </dev/tcp/"$DB_SERVING".internal/${toString lldap.ports.ldap.port}) 2>/dev/null; do sleep 1; done
+        '')
+        # failing to download the FIDO metadata is also fatal; use HEAD, as repeated downloads are refused
+        (pkgs.writeShellScript "authelia-check-metadata" ''
+          ${lib.getExe' pkgs.coreutils "timeout"} 5 ${lib.getExe pkgs.curl} -sfIL -o /dev/null --retry 5 --retry-delay 1 https://mds.fidoalliance.org && exit
+          echo "could not download the FIDO metadata; passkeys will not be checked against it until the next start"
+          echo AUTHELIA_WEBAUTHN_METADATA_ENABLED=false > "$RUNTIME_DIRECTORY/environment"
+        '')
+      ];
+    };
   };
 
   users.users.${authelia-user} = {

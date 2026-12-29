@@ -100,6 +100,7 @@ in {
 
   # the sign-in source lives in Forgejo's database, so its secret is set there,
   # and updating it fetches Authelia's discovery
+  services.authelia-online.units = [ "forgejo" ];
   systemd.services.forgejo = {
     # aggressive scraping can otherwise stall the whole host
     serviceConfig = {
@@ -110,8 +111,6 @@ in {
       CPUAccounting = true;
       CPUQuota = "100%";
     };
-    wants = [ "authelia-online.service" ];
-    after = [ "authelia-online.service" ];
     preStart = lib.mkAfter ''
       source=$(${lib.getExe config.services.forgejo.package} admin auth list | ${lib.getExe pkgs.gawk} '$2 == "authelia" { print $1 }')
       if [ -n "$source" ]; then

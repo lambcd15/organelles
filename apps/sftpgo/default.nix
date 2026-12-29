@@ -101,10 +101,8 @@ in {
   # Its unit won't start without this. The colons leave one that exists as it is.
   systemd.tmpfiles.rules = [ "d /data/home :0770 :${sftpgo-user} :users - -" ];
 
+  services.authelia-online.units = [ "sftpgo" ];
   systemd.services.sftpgo = {
-    # it exits when it cannot fetch Authelia's discovery
-    wants = [ "authelia-online.service" ];
-    after = [ "authelia-online.service" ];
     serviceConfig = {
       ExecStart = lib.mkForce sftpgo-exec;
       UMask = lib.mkForce "0007";
