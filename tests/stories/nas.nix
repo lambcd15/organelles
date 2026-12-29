@@ -25,6 +25,22 @@ in {
     provider_recovers()
     healthy()
 
+    with subtest("Signing in to SFTPGo creates an account with its folders"):
+        def open_files(name):
+            sign_in(name)
+            address = visit("https://files.example.org/web/client/oidclogin", name)[1]
+            assert address.startswith("https://files.example.org/web/client/files"), address
+
+        for name in ["ada", "bob"]:
+            add_person(name, "sftpgo", display_name=f"{name.title()} Example")
+            open_files(name)
+        listed = lambda path: {entry["name"] for entry in json.loads(visit(f"https://files.example.org/web/client/dirs?path={path}", "ada")[2])}
+        assert {"Shared", "Public", "Backed up"} <= listed("/")
+        assert listed("/Backed%20up") == {"Ada Example"}
+        alpha.succeed("echo hello | tee '/data/home/shared/Ada Example/note' '/data/home/ada/Backed up/Ada Example/note'")
+        for path in ["/Public", "/Shared/Ada%20Example", "/Backed%20up/Ada%20Example"]:
+            assert "note" in listed(path), path
+
     alpha.succeed("echo kept > /data/home/marker")
     deploy("grown")
     reboot(crash=True)

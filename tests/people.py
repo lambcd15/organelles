@@ -29,10 +29,10 @@ def ask_lldap(token, query, **variables):
     return answer["data"]
 
 
-def add_person(name, *groups):
+def add_person(name, *groups, display_name=None):
     token = lldap_token()
     ask_lldap(token, "mutation ($user: CreateUserInput!) { createUser(user: $user) { id } }",
-              user={"id": name, "email": f"{name}@example.net", "displayName": name})
+              user={"id": name, "email": f"{name}@example.net", "displayName": display_name or name})
     outside.succeed(f"lldap_set_password --base-url https://users.example.org --admin-username admin --admin-password {PASSWORD} --username {name} --password {PASSWORD}")
     join(name, *groups)
 
