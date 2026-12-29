@@ -15,6 +15,7 @@ modules: with modules; {
         lldap
         # beszel-hub
         data-mounts
+        front-screen
         hardware-nas
         home-assistant
         immich
