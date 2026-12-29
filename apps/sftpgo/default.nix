@@ -125,28 +125,24 @@ Virtual folders:
 - paperless: Local disk (/data/paperless/media/documents/archive)
 - shared: Local disk (/data/home/shared)
 
-Action(Auto-create users): Identity Provider account check/Create or update:
+Action(Auto-create users): Identity Provider account check/Create if it doesn't exist:
+(the other mode resets a person's own limit and access at every sign-in)
 {
     "status": 1,
     "username": "{{.Name}}",
     "email": "{{.IDPFieldemail}}",
     "home_dir": "/data/home/{{.Name}}",
+    "quota_size": 1099511627776,
     "permissions": {
         "/": ["*"],
         "/Photos": ["list", "download", "copy"],
         "/Shared": ["list", "download", "copy"],
-        "/Shared/{{.IDPFieldname}}": ["*"],
         "/Documents/Archive": ["list", "download", "copy"]
     },
     "virtual_folders": [
         {
             "name": "shared",
             "virtual_path": "Shared"
-        },
-        {
-            "name": "shared",
-            "virtual_path": "Public",
-            "subpath": "{{.IDPFieldname}}"
         },
         {
             "name": "immich",
@@ -162,7 +158,7 @@ Action(Auto-create users): Identity Provider account check/Create or update:
 }
 
 Action(New user skeleton): Filesystem/Create directories:
-/Backed up/{{.IDPFieldname}},/Shared/{{.IDPFieldname}}
+/Backed up/{{.IDPFieldname}}
 
 Rule(Auto-create OIDC user): Identity Provider Logins/User login:
 - Actions:
