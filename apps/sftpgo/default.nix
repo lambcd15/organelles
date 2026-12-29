@@ -6,7 +6,7 @@ let
   sftpgo-pkg = pkgs.callPackage ./package.nix { };
   sftpgo-admin-user = "admin";
   webdav-prefix = "/dav";
-  admin-password = app.secrets.admin-password.credential;
+  admin-password = app.secrets.admin-password.credentials.sftpgo;
   sftpgo-exec = pkgs.writeShellScript "sftpgo-start" ''
     export SFTPGO_DEFAULT_ADMIN_USERNAME="${sftpgo-admin-user}"
     export SFTPGO_DEFAULT_ADMIN_PASSWORD="$(< ${admin-password})"
