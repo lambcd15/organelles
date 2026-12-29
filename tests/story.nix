@@ -4,6 +4,7 @@
 { name, sites, script
 , memory ? 4096 # for each machine, in MB
 , machine ? { } # extra configuration for each machine
+, internet ? { } # extra configuration for `outside`
 , every-push ? false # run on every push, rather than weekly
 , large ? false # needs extra disk space on a hosted runner
 }:
@@ -40,7 +41,7 @@ let
 in pkgs.testers.runNixOSTest {
   inherit name;
   nodes = lib.genAttrs hosts bare // {
-    outside = { imports = [ ./outside ]; environment.systemPackages = [ pkgs.lldap ]; };
+    outside = { imports = [ ./outside internet ]; environment.systemPackages = [ pkgs.lldap ]; };
   };
   skipTypeCheck = true;
   testScript = ''

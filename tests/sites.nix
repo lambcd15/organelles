@@ -77,8 +77,8 @@ in rec {
       settings = dns "tailscale" // { domain = "tail1234.ts.net"; };
     };
     lone-tailnet-relayed = site-of {
-      hosts.alpha = sign-in ++ [ "memos" ];
-      settings = dns "tailscale" // relayed // { domain = "tail1234.ts.net"; };
+      hosts.alpha = sign-in ++ [ "memos" "sftpgo" ];
+      settings = dns "tailscale" // relayed // { domain = "tail1234.ts.net"; tailnet.shared-apps = [ "sftpgo" ]; };
     };
     two-cloudflare = site-of {
       hosts = { alpha = sign-in; beta = [ "storyteller" "sftpgo" "vaultwarden" ]; };

@@ -41,6 +41,14 @@ in lib.mapAttrs (_: { site, message }: { system = toplevel site; inherit message
     site = lone (by-name: with by-name; [ authelia lldap mail ]) (hosted // { domain = "tail1234.ts.net"; dns.provider = "tailscale"; });
     message = "does not support adding DNS records, as hosted mail requires";
   };
+  sharing-an-app-not-run = {
+    site = lone (_: [ ]) { domain = "tail1234.ts.net"; dns.provider = "tailscale"; tailnet.shared-apps = [ "memos" ]; };
+    message = "site.tailnet.shared-apps names memos, which no host runs";
+  };
+  sharing-without-a-tailnet = {
+    site = lone (by-name: [ by-name.memos ]) { tailnet.shared-apps = [ "memos" ]; };
+    message = "but site.dns.provider is cloudflare";
+  };
   mail-without-settings = {
     site = lone (by-name: with by-name; [ authelia lldap mail ]) { };
     message = "add site.mail.domains.\"example.org\"";

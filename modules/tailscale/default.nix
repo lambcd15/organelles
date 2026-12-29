@@ -5,7 +5,7 @@ let
   tags = [ "sys-relay" ];
   has-key = config.site.apps.headscale.enabled && builtins.pathExists config.site.secrets.tailscale-preauth.file;
 in {
-  imports = [ ./serve.nix ];
+  imports = [ ./nodes.nix ./serve.nix ];
 
   site.status.units = [ { id = "tailscale"; name = "Tailscale"; unit = "tailscaled.service"; } ];
 
