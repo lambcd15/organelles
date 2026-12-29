@@ -11,6 +11,6 @@
   installer-image = pkgs.writeShellApplication {
     name = "installer-image";
     runtimeInputs = with pkgs; [ coreutils gawk git gnused ];
-    text = ''exec bash ${./create-installer.sh} "$@"'';
+    text = ''exec bash ${./.}/create-installer.sh "$@"'';
   };
 }

@@ -12,6 +12,7 @@ if [ -z "$CONF_REPO_URL" ]; then
 fi
 pushd $(mktemp -d) >/dev/null || exit 1
 awk '/^#--flake\.nix--#/ {found = 1; next} found' "$self" > flake.nix
+cp "$(dirname "$self")/installer-image.nix" .
 nix build --impure '.#nixosConfigurations.systemInstallerIso.config.system.build.isoImage'
 outiso="$(realpath result/iso/*.iso)"
 popd >/dev/null
@@ -28,45 +29,12 @@ exit 0
       systemInstallerIso = nixpkgs.lib.nixosSystem {
         system = "x86_64-linux";
         modules = [
-          ({ pkgs, modulesPath, ... }: {
-            imports = [
-              "${modulesPath}/installer/cd-dvd/installation-cd-minimal-new-kernel-no-zfs.nix"
-            ];
-            boot.supportedFilesystems = [ "bcachefs" ];
-            environment.systemPackages = with pkgs; [
-              bash
-              bcachefs-tools
-              btrfs-progs
-              curl
-              clevis
-              git
-              gptfdisk
-              gum
-              util-linux
-            ];
-            users.users.root.openssh.authorizedKeys.keyFiles = [
-              # This is why we need `--impure` reason No. 1.
-              (builtins.path {
-                path = "${builtins.getEnv "HOME"}/.ssh/id_ed25519.pub";
-                name = "host-root-pubkey";
-              })
-            ];
-            systemd.services.clone-repo = {
-              description = "Clone installation repository";
-              after = [ "network-online.target" ];
-              wants = [ "network-online.target" ];
-              wantedBy = [ "multi-user.target" ];
-              serviceConfig = {
-                Type = "oneshot";
-                # This is why we need `--impure` reason No. 2.
-                ExecStart = ''
-                  ${pkgs.git}/bin/git clone ${builtins.getEnv "CONF_REPO_URL"} /root/conf
-                '';
-              };
-            };
-            nix.settings = {
-              experimental-features = [ "nix-command" "flakes" ];
-              accept-flake-config = true; # the repository is the site's own
+          # These are why we need `--impure`.
+          (import ./installer-image.nix {
+            repo-url = builtins.getEnv "CONF_REPO_URL";
+            key-file = builtins.path {
+              path = "${builtins.getEnv "HOME"}/.ssh/id_ed25519.pub";
+              name = "host-root-pubkey";
             };
           })
         ];

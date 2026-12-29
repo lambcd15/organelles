@@ -17,5 +17,5 @@ in pkgs.writeShellApplication {
     SITE_RULES = pkgs.writeText "agenix-rules.nix" "builtins.fromJSON ''${builtins.toJSON rules}''";
     SITE_RECIPIENTS = "${site-lib.secrets-dir + "/recipients.nix"}";
   };
-  text = ''exec ${../secrets/scripts}/make.sh "$@"'';
+  text = ''exec bash ${../secrets/scripts}/make.sh "$@"'';
 }

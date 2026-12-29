@@ -71,7 +71,7 @@ function list_all() {
         if [ "$command" = "oidc" ]; then
             listing+="$(list_oidc)"$'\n'
         else
-            listing+="$("$scripts_dir/$script" --list)"$'\n'
+            listing+="$(bash "$scripts_dir/$script" --list)"$'\n'
         fi
     done
     printf '%s' "$listing"
@@ -111,7 +111,7 @@ function make_all() {
         # 0 generated something, 2 had nothing to do, anything else failed.
         # `|| status=$?` keeps a non-zero exit from tripping `set -e`.
         status=0
-        SECRETS_QUIET=1 "$scripts_dir/$script" || status=$?
+        SECRETS_QUIET=1 bash "$scripts_dir/$script" || status=$?
         case "$status" in
             0) made=1 ;;
             2) ;;
@@ -124,7 +124,7 @@ function make_all() {
     mapfile -t apps < <(missing_oidc_apps)
     if [ ${#apps[@]} -gt 0 ]; then
         status=0
-        "$scripts_dir/make-oidc.sh" --refresh "${apps[@]}" || status=$?
+        bash "$scripts_dir/make-oidc.sh" --refresh "${apps[@]}" || status=$?
         case "$status" in
             0) made=1 ;;
             *) failed+=("oidc") ;;
@@ -168,4 +168,4 @@ command="$1"; shift
 [ "$command" != agenix ] || { site_agenix "$@"; exit; }
 script="$(script_for "$command")" ||
     die "unknown command '$command'; try --help"
-exec "$scripts_dir/$script" "$@"
+exec bash "$scripts_dir/$script" "$@"

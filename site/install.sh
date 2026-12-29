@@ -3,30 +3,6 @@
 
 set -euo pipefail
 
-if [ "$EUID" -ne 0 ]
-  then echo "Please run as root for mount permissions!"
-  exit 2
-fi
-
-site_dir="$(git rev-parse --show-toplevel)" ||
-  { echo "Please run from inside the site's repository!"
-    exit 3
-  }
-
-function self_update() {
-    local old_rev="$(git -C "$site_dir" rev-parse HEAD)"
-    gum spin -s line --spinner.foreground=185 --title="Checking for updates" -- git -C "$site_dir" pull --rebase
-    if [ "$(git -C "$site_dir" rev-parse HEAD)" != "$old_rev" ]; then
-        gum style --foreground=221 " New version available, restarting installer..."
-        exec env INHIBIT_UPDATE_CHECK=1 nix --extra-experimental-features "nix-command flakes" \
-            run --accept-flake-config "$site_dir#install"
-    fi
-}
-
-if [ -z "${INHIBIT_UPDATE_CHECK:-}" ]; then
-    self_update
-fi
-
 # 
 # common vars/utils
 
@@ -438,6 +414,32 @@ function interactive_restore_host_state() {
 
 # 
 # Entrypoint
+
+[ "${BASH_SOURCE[0]}" = "$0" ] || return 0 # stop here when sourced
+
+if [ "$EUID" -ne 0 ]
+  then echo "Please run as root for mount permissions!"
+  exit 2
+fi
+
+site_dir="$(git rev-parse --show-toplevel)" ||
+  { echo "Please run from inside the site's repository!"
+    exit 3
+  }
+
+function self_update() {
+    local old_rev="$(git -C "$site_dir" rev-parse HEAD)"
+    gum spin -s line --spinner.foreground=185 --title="Checking for updates" -- git -C "$site_dir" pull --rebase
+    if [ "$(git -C "$site_dir" rev-parse HEAD)" != "$old_rev" ]; then
+        gum style --foreground=221 " New version available, restarting installer..."
+        exec env INHIBIT_UPDATE_CHECK=1 nix --extra-experimental-features "nix-command flakes" \
+            run --accept-flake-config "$site_dir#install"
+    fi
+}
+
+if [ -z "${INHIBIT_UPDATE_CHECK:-}" ]; then
+    self_update
+fi
 
 sysname="$(gum spin --title="Reading the flake" --show-stdout -- nix eval --raw "$site_dir#minimalConfigurations" \
     --apply 'systems: builtins.concatStringsSep "\n" (builtins.attrNames systems)' | gum choose --header=" System designation")"
