@@ -38,6 +38,7 @@
       # ];
     };
   };
+  monitoring.others.r720 = "192.168.0.202:9100";
   front-screen.time-zone = "Etc/GMT-8";
   drive-health.report-at = "Mon 07:00 Etc/GMT-8";
   accent = {

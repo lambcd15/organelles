@@ -70,6 +70,7 @@ let
     postgresql = "postgres";
     influxdb2 = "influxdb2";
     garage = "garage";
+    victoriametrics = "victoriametrics";
   };
   dataMounted = dataMountApps ++ lib.mapAttrsToList (name: owner: {
     service = name; safeName = name; stateDir = name; private = false;

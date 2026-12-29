@@ -21,6 +21,7 @@ modules: with modules; {
         hardware-nas
         home-assistant
         immich
+        monitoring
         notify
         sftpgo
       ];
