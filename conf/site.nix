@@ -39,6 +39,7 @@
     };
   };
   front-screen.time-zone = "Etc/GMT-8";
+  drive-health.report-at = "Mon 07:00 Etc/GMT-8";
   accent = {
     primary = "#F55927";
     secondary = "#039AEB";
