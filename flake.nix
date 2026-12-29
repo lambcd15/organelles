@@ -50,6 +50,7 @@
             home-assistant
             immich
             sftpgo
+            storage-limits
           ];
         };
       };
