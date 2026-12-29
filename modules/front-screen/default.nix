@@ -9,8 +9,16 @@ let
   # Pictures shown whole on the first page. They live on the data drives, not
   # in the repository, which is public.
   pictures = "/data/front-screen";
+  # Drive wear, which only root may read; without the file the page leaves it out
+  health = "/run/drive-health/status.json";
   asterctl = pkgs.callPackage ./asterctl.nix { };
   lcd-cards = pkgs.callPackage ./lcd-cards.nix { };
+  inherit (config.site.front-screen) lit brightness;
+  # asterctl, kept from leaving one still picture on the panel
+  careful-asterctl = pkgs.writeShellScript "careful-asterctl" ''
+    exec ${pkgs.python3.withPackages (python: [ python.pillow ])}/bin/python3 ${./screen.py} \
+      ${lib.getExe asterctl} ${lit.from} ${lit.until} ${toString brightness} "$@"
+  '';
   apps = lib.mapAttrsToList (_: app: {
     name = lib.toSentenceCase app.subdomain;
     url = "http://localhost:${toString app.port}${app.health.path}";
@@ -21,7 +29,7 @@ let
   settings = (pkgs.formats.yaml { }).generate "front-screen.yaml" {
     display = {
       inherit device;
-      asterctl = lib.getExe asterctl;
+      asterctl = "${careful-asterctl}";
       # longer than any page stays up, so each is sent once per turn
       frame_interval = 60;
     };
@@ -31,7 +39,7 @@ let
       { type = "image"; id = "picture"; path = pictures; mode = "contain"; per_visit = "one"; }
       (page "Overview" { inherit apps; })
       (page "Storage" { volumes = { Data = "/data"; System = "/"; }; })
-      (page "Drives" { mount = "/data"; })
+      (page "Drives" { mount = "/data"; inherit health; })
       (page "Apps" { inherit apps; })
     ];
   };
@@ -56,6 +64,8 @@ in {
     sandboxed = true;
     serviceConfig = {
       ExecStart = "${lib.getExe lcd-cards} run --config ${settings}";
+      # a stopped service must not leave its last page showing
+      ExecStopPost = "-${lib.getExe asterctl} --device ${device} --off";
       Restart = "always";
       RestartSec = 30;
       DynamicUser = true;
