@@ -275,6 +275,8 @@ in {
     in {
       inherit domain;
       url = "https://${domain}";
+      # its own clients, which another module's would replace were they only the default
+      clients = let own = options.site.apps.${name}.clients.default; in lib.mkIf (own != [ ]) own;
       # every host's Caddy proxies to each instance
       exposure = lib.mkOptionDefault (if lib.length app.hosts > 1 || lib.subtractLists app.hosts client-hosts != [ ] then "mesh" else "local");
     }) options.site.apps;
