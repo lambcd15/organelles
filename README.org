@@ -67,6 +67,7 @@ message says when it ends. Importing a drive again under the same name resumes a
 import, or adds what is new on the drive. =sudo import-drive status= and =stop= do as they say.
 
 It copies with [[file:modules/drive-import/sendoff/README.org][sendoff]], by tecosaur, which keeps one copy of files that several drives share. That
-copy stays in =/data/imports=, so deleting an imported file from the shared folder frees no space
-until =/data/imports= is deleted too, which is safe once no import is running. A drive imported
-after that needs a new name.
+copy stays in =/data/imports=, and is how the next drive's duplicates are recognised, so keep it
+while there may be more drives to import. Deleting an imported file from the shared folder frees no
+space until =/data/imports= is deleted too. That loses no file from the shared folder, but later
+imports store again whatever they share with earlier ones, and need new names.
