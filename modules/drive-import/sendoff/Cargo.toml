@@ -1,0 +1,27 @@
+[package]
+name = "sendoff"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1.0.103"
+async-trait = "0.1.89"
+blake3 = "1.8.5"
+bytes = "1.12.1"
+directories = "6.0.0"
+# Only for the `Stream` trait `openssh_sftp_client::fs::ReadDir` implements
+# (list_dir); already in the dependency graph via that crate.
+futures-core = "0.3.31"
+libc = "0.2.186"
+openssh = { version = "0.11.6", features = ["native-mux"] }
+openssh-sftp-client = { version = "0.15.7", features = ["openssh"] }
+ratatui = "0.30.2"
+rusqlite = { version = "0.40.1", features = ["bundled"] }
+thiserror = "2.0.18"
+tokio = { version = "1.52.3", features = ["rt-multi-thread", "macros", "sync", "time", "signal", "io-util"] }
+unicode-width = "0.2.2"
+walkdir = "2.5.0"
+
+[dev-dependencies]
+proptest = "1.11.0"
+tempfile = "3.27.0"
