@@ -1,7 +1,7 @@
 """Queue a message to the server's owner, and send what is queued.
 
 notify.py SETTINGS queue [--urgent] [--html FILE] SUBJECT < message
-notify.py SETTINGS send TOPIC_FILE [ADDRESS_FILE]
+notify.py SETTINGS send TOPIC_FILE [--from-file FILE] [--to-file FILE]
 """
 
 import argparse
@@ -39,7 +39,7 @@ def save(path, message):
 def mail(settings, message, _):
     out = email.message.EmailMessage()
     out["From"] = email.utils.formataddr((settings["host"], settings["email"]))
-    out["To"] = settings["email"]
+    out["To"] = settings["to"]
     out["Subject"] = " ".join(message["subject"].split())
     out["Date"] = email.utils.formatdate(message["at"])
     out["Message-ID"] = email.utils.make_msgid(domain=f"{settings['host']}.invalid")
@@ -63,8 +63,9 @@ def phone(settings, message, topic):
 
 def send(settings, args):
     topic = args.topic_file.read_text().strip()
-    if args.address_file:
-        settings["email"] = args.address_file.read_text().strip()
+    if args.from_file:
+        settings["email"] = args.from_file.read_text().strip()
+    settings["to"] = args.to_file.read_text().strip() if args.to_file else settings["email"]
     failed = False
     for path in sorted(pathlib.Path(settings["spool"]).glob("*.json")):
         message = json.loads(path.read_text())
@@ -98,7 +99,8 @@ def main():
     queued.set_defaults(run=queue)
     sending = commands.add_parser("send")
     sending.add_argument("topic_file", type=pathlib.Path)
-    sending.add_argument("address_file", type=pathlib.Path, nargs="?", help="who mail goes to, if not in the settings")
+    sending.add_argument("--from-file", type=pathlib.Path, help="the relay's account, if not in the settings")
+    sending.add_argument("--to-file", type=pathlib.Path, help="who mail goes to, if not that account")
     sending.set_defaults(run=send)
     args = parser.parse_args()
     args.run(args.settings, args)
