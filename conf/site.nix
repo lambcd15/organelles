@@ -38,6 +38,7 @@
       # ];
     };
   };
+  monitoring.others.r720 = "192.168.0.202:9100";
   front-screen.time-zone = "Australia/Perth";
   data-protection.backup.key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOdn40xv0jTBrjJizNAjE9Hd5kLKStkJw8+MLAyqC2VM spitfire-backup@r720";
   drive-health.report-at = "Mon 07:00 Australia/Perth";
