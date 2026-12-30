@@ -2,6 +2,7 @@
 
 drive_health.py check    read the drives, publish their state, alert on new problems
 drive_health.py report   the same, then mail the whole table
+drive_health.py heat     read only the temperatures, alert on a drive that has become too hot
 drive_health.py show     the same table on the terminal, changing nothing
 """
 
@@ -16,11 +17,15 @@ import time
 
 STATUS = pathlib.Path("/run/drive-health/status.json")
 STATE = pathlib.Path("/var/lib/drive-health/state.json")
+HOT = pathlib.Path("/var/lib/drive-health/hot.json")
 SYSFS = pathlib.Path("/sys/block")
 DAY = 86400
 
 WEAR_LIMIT = 80  # percent of the maker's rated writes
-HEAT_LIMIT = {"hdd": 60, "ssd": 70, "nvme": 75}
+# °C, with an alert at each; hard drives are rated to 60, and last longer well under it
+HEAT_LIMITS = {"hdd": (45, 60), "ssd": (70,), "nvme": (75,)}
+# how far below a limit a drive must cool before reaching it is news again
+HEAT_MARGIN = 3
 # A long test runs monthly, taking up to a week and a half to get round every drive
 TEST_DAYS = 45
 # how long a drive that has gone stays on the list, in case it was taken out on purpose
@@ -33,9 +38,9 @@ RATE_DAYS, RATE_LEAST = 30, 5
 REALLOCATED, PENDING, UNCORRECTABLE, CABLE_ERRORS = 5, 197, 198, 199
 
 
-def smartctl(device):
+def smartctl(device, *options):
     """smartctl's own JSON. Its exit status is a set of flags about the drive, not a failure."""
-    done = subprocess.run(["smartctl", "--json", "-a", "-l", "devstat", f"/dev/{device}"],
+    done = subprocess.run(["smartctl", "--json", *(options or ("-a", "-l", "devstat")), f"/dev/{device}"],
                           capture_output=True, text=True, timeout=120)
     try:
         return json.loads(done.stdout)
@@ -94,6 +99,10 @@ def written(raw):
     return None
 
 
+def kind_of(device, raw):
+    return "nvme" if device.startswith("nvme") else "hdd" if raw.get("rotation_rate") else "ssd"
+
+
 def measure(device):
     raw = smartctl(device)
     nvme = raw.get("nvme_smart_health_information_log")
@@ -103,7 +112,7 @@ def measure(device):
         "model": raw.get("model_name") or "unknown model",
         "serial": raw.get("serial_number") or device,
         "bytes": dig(raw, "user_capacity", "bytes"),
-        "kind": "nvme" if device.startswith("nvme") else "hdd" if raw.get("rotation_rate") else "ssd",
+        "kind": kind_of(device, raw),
         "readable": nvme is not None or "ata_smart_attributes" in raw,
         "passed": dig(raw, "smart_status", "passed"),
         "warning": dig(nvme, "critical_warning") or 0,
@@ -160,7 +169,7 @@ def problems(drive, before, now):
         spare, least = drive["spare"]
         add(spare <= least, "spare", True, f"only {spare}% of its spare memory is left")
     heat = drive["temperature"]
-    add(heat is not None and heat >= HEAT_LIMIT[drive["kind"]], "heat", False, f"it is at {heat} °C")
+    add(heat is not None and heat >= HEAT_LIMITS[drive["kind"]][0], "heat", False, f"it is at {heat} °C")
     if drive["tests"] and now - before.get("first_seen", now) > TEST_DAYS * DAY:
         test = drive["long_test"]
         add(not test or test[1] > TEST_DAYS * 24, "untested", False,
@@ -248,7 +257,8 @@ def check(now):
     for drive in drives:
         told = kept[drive["serial"]]["told"]
         # an alert passes through ntfy.sh, so it leaves the serial number to the report
-        news += [f"{drive['model']} ({drive['device'] or 'gone'}): {text}." for key, _, text in drive["found"] if key not in told]
+        news += [f"{drive['model']} ({drive['device'] or 'gone'}): {text}." for key, _, text in drive["found"]
+                 if key not in told and key != "heat"]  # heat() has already said so
         kept[drive["serial"]]["told"] = [key for key, _, _ in drive["found"]]
     save(STATUS, {"updated": int(now), "drives": [{
         "device": d["device"], "model": d["model"], "kind": d["kind"], "healthy": d["healthy"],
@@ -261,6 +271,32 @@ def check(now):
     # last, so that an alert which could not be queued is raised again tomorrow
     save(STATE, kept, 0o600)
     return drives
+
+
+def heat():
+    """Alert once for each limit a drive reaches, until it has cooled again."""
+    before, hot, news = load(HOT, {}), {}, []
+    for device in devices():
+        try:
+            raw = smartctl(device, "-i", "-A")
+        except (OSError, subprocess.SubprocessError) as error:
+            print(f"{device}: {error}", file=sys.stderr)
+            raw = {}
+        degrees = dig(raw, "temperature", "current")
+        serial = raw.get("serial_number") or device
+        if degrees is None:
+            continue
+        limits = HEAT_LIMITS[kind_of(device, raw)]
+        told = before.get(serial, 0)
+        reached = max((n for n in limits if degrees >= n or (n <= told and degrees > n - HEAT_MARGIN)), default=0)
+        if reached > told:
+            news.append(f"{raw.get('model_name') or 'unknown model'} ({device}): it is at {degrees} °C.")
+        if reached:
+            hot[serial] = reached
+    if news:
+        notify(f"{os.uname().nodename}: drive too hot", "\n".join(news) + "\n\nCheck that the fans turn and the vents are clear. "
+               "Run `sudo drive-health` on the server for every drive.\n", "--urgent")
+    save(HOT, hot, 0o600)
 
 
 def amount(value):
@@ -347,6 +383,8 @@ def main():
     now = time.time()
     if command == "check":
         check(now)
+    elif command == "heat":
+        heat()
     elif command == "report":
         report(now)
     elif command == "show":
