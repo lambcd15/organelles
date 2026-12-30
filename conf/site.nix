@@ -41,6 +41,12 @@
   front-screen.time-zone = "Etc/GMT-8";
   data-protection.timezone = "Etc/GMT-8";
   drive-health.report-at = "Mon 07:00 Etc/GMT-8";
+  # [ °C of the hottest hard drive, fan % ]. Cool drives
+  # matter more than quiet. The first speeds are what the firmware runs them at
+  fan-control.fans = {
+    "Drive bays" = { channel = 5; profile = [ [ 35 31 ] [ 40 60 ] [ 43 85 ] [ 45 100 ] ]; };
+    "Base" = { channel = 3; profile = [ [ 35 39 ] [ 40 60 ] [ 43 85 ] [ 45 100 ] ]; };
+  };
   monitoring.others.r720 = "192.168.0.202:9100";
   data-protection.backup.key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOdn40xv0jTBrjJizNAjE9Hd5kLKStkJw8+MLAyqC2VM spitfire-backup@r720";
   accent = {
