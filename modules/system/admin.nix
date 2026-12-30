@@ -1,6 +1,8 @@
-{ config, pkgs, ... }:
+{ config, lib, pkgs, ... }:
 
-{
+let
+  inherit (config.site.server.admin) hashedPassword;
+in {
   services.openssh = {
     enable = true;
     ports = [ config.site.ports.ssh.port ];
@@ -9,7 +11,8 @@
 
   users.users.admin = {
     name = "admin";
-    hashedPassword = config.site.server.admin.hashedPassword;
+    hashedPassword = lib.mkIf (hashedPassword != null) hashedPassword;
+    hashedPasswordFile = lib.mkIf (hashedPassword == null) config.site.secrets.admin-password-hash.decrypted;
     isNormalUser = true;
     extraGroups = [ "wheel" ];
     openssh.authorizedKeys.keys = config.site.server.admin.authorizedKeys;
