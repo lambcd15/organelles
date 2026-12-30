@@ -1,7 +1,7 @@
 { lib, machines }:
 
-# The page itself: what needs attention, each machine as it is, then how it has been. In the
-# queries, `latest` keeps the last word of a machine that is off.
+# The page itself: what needs attention and each machine as it is on the first screen, then small
+# graphs of how it has been, then folded sections that are only asked for when opened. In the queries, `latest` keeps the last word of a machine that is off.
 
 let
   colours = [ "#338ced" "#e76624" "#00a888" "#d28e05" "#e24d8b" "#0aac23" ];
@@ -30,35 +30,21 @@ let
 
   this = lib.head machines;
   # Fans by where they sit, which the fan profile says for those it runs: as it is now, for the past too
-  placed = fans: let profile = "(last_over_time(machine_fan_profile_percent[1d]) @ end())"; in
+  placed = fans: let profile = "last_over_time(machine_fan_profile_percent[1d] @ end())"; in
     ''label_map(${fans} * on(machine, fan) group_left(position) (max by (machine, fan, position) (${profile}) * 0 + 1)
       or label_copy(${fans} unless on(machine, fan) ${profile}, "fan", "position"), "position", "it8613 fan2", "Processor")'';
-
-  # One figure
-  stat = { title, expr, unit ? "none", decimals ? null, thresholds ? plain, mappings ? [ ], none ? "–", description ? "", text ? false, extra ? { } }:
-    {
-      type = "stat"; inherit title description datasource;
-      targets = [ ((target "A" expr) // { instant = true; range = false; } // lib.optionalAttrs text { format = "table"; }) ];
-      fieldConfig = { defaults = { inherit unit thresholds mappings; noValue = none; color.mode = "thresholds"; }
-        // lib.optionalAttrs (decimals != null) { inherit decimals; }; overrides = [ ]; };
-      options = {
-        colorMode = "value"; graphMode = "none"; justifyMode = "center"; textMode = "value"; wideLayout = false;
-        text.valueSize = if text then 15 else 22;
-        reduceOptions = { calcs = [ "lastNotNull" ]; values = false; fields = if text then "/^state$/" else ""; };
-      };
-    } // extra;
 
   graph = { title, targets, unit, description ? "", min ? null, overrides ? [ ] }: {
     type = "timeseries"; inherit title description datasource targets;
     fieldConfig = {
       defaults = {
         inherit unit;
-        custom = { lineWidth = 2; fillOpacity = 0; showPoints = "never"; spanNulls = 180000; axisSoftMin = 0; };
+        custom = { lineWidth = 1; fillOpacity = 8; showPoints = "never"; spanNulls = 180000; axisSoftMin = 0; };
       } // lib.optionalAttrs (min != null) { inherit min; };
       inherit overrides;
     };
     options = {
-      legend = { displayMode = "table"; placement = "bottom"; calcs = [ "lastNotNull" "mean" "min" "max" ]; };
+      legend = { displayMode = "list"; placement = "bottom"; calcs = [ ]; };
       tooltip = { mode = "multi"; sort = "desc"; };
     };
   };
@@ -72,8 +58,6 @@ let
       // { legendFormat = title-of machine; }) machines;
     overrides = machine-colours;
   } // args);
-  heat = warn: bad: steps [ [ null "text" ] [ warn warning ] [ bad critical ] ];
-
   table = { title, targets, columns, joined ? null, matrix ? null, none, description ? "", overrides ? [ ], sort ? null }: {
     type = "table"; inherit title description datasource targets;
     fieldConfig = { defaults = { noValue = none; custom = { align = "left"; minWidth = 50; }; }; overrides = [ (override "Server" named) ] ++ overrides; };
@@ -110,45 +94,70 @@ let
   # Said only when every check above ran and found nothing, so a broken page never says it
   all-clear = ''label_set(absent(${lib.concatMapStringsSep " or " (p: "(${p})") problems}) and on() (count(up) > 0), "problem", "Nothing needs attention")'';
 
-  tiles = machine: let
+  below = y: map (panel: lib.recursiveUpdate panel { gridPos.y = panel.gridPos.y + y; });
+
+  # A machine at a glance: its figures in a strip, then bars that fill and change colour as it is pressed.
+  # What it doesn't report, or can't while off, is left out.
+  glance = i: machine: let
     m = ''machine="${machine}"'';
-    # what this server lacks it never reports; the others may just be off
-    missing = if machine == this then "not reported" else "–";
+    width = 24 / lib.length machines;
+    named-target = n: { name, expr, ... }: (target (lib.elemAt lib.upperChars n) expr) // { instant = true; range = false; legendFormat = name; };
+    override-of = { name, unit, decimals ? 0, thresholds ? null, mappings ? null, ... }: override name ({ inherit unit decimals; }
+      // lib.optionalAttrs (thresholds != null) { inherit thresholds; } // lib.optionalAttrs (mappings != null) { inherit mappings; });
+    strip = [
+      { name = "Now"; expr = "up{${m}}"; unit = "none"; mappings = mapping { "1" = [ "On" good ]; "0" = [ "Off" quiet ]; }; }
+      { name = "On for"; expr = "time() - node_boot_time_seconds{${m}}"; unit = "s"; }
+      { name = if machine == "r720" then "Power" else "Power (CPU)"; expr = "machine_power_watts{${m}}"; unit = "watt"; }
+      { name = "Energy today"; expr = "sum(increase(machine_energy_joules_total{${m}}[$__range])) / 3600000"; unit = "suffix: kWh"; decimals = 2; }
+    ];
+    bar = warn: bad: name: unit: expr: { inherit name unit expr; thresholds = steps [ [ null good ] [ warn warning ] [ bad critical ] ]; };
+    bars = [
+      (bar 90 97 "CPU" "percent" ''100 * (1 - avg(rate(node_cpu_seconds_total{${m},mode="idle"}[2m]))) and on() up{${m}} == 1'')
+      (bar 90 97 "Memory" "percent" "100 * (1 - node_memory_MemAvailable_bytes{${m}} / node_memory_MemTotal_bytes{${m}})")
+      (bar 80 90 "Storage" "percent" "max(100 * machine_storage_used_bytes{${m}} / (machine_storage_used_bytes{${m}} + machine_storage_free_bytes{${m}}))")
+      (bar 75 85 "CPU heat" "celsius" ''machine_temperature_celsius{${m},part="Processor"}'')
+      (bar 50 60 "Drives" "celsius" "max(machine_drive_temperature_celsius{${m}})")
+      (bar 45 50 "Exhaust" "celsius" ''machine_temperature_celsius{${m},part="Exhaust air"}'')
+    ];
+    field-config = shown: {
+      defaults = { thresholds = plain; color.mode = "thresholds"; noValue = "–"; };
+      overrides = map override-of shown;
+    };
+    calcs = { calcs = [ "lastNotNull" ]; values = false; fields = ""; };
   in [
-    (stat { title = "Now"; expr = ''up{${m}}''; mappings = mapping { "1" = [ "On" good ]; "0" = [ "Off" quiet ]; }; })
-    (stat { title = "On for"; expr = "time() - node_boot_time_seconds{${m}}"; unit = "dtdurations"; decimals = 0; })
-    (stat { title = "Memory in use"; expr = "100 * (1 - node_memory_MemAvailable_bytes{${m}} / node_memory_MemTotal_bytes{${m}})"; unit = "percent"; decimals = 0;
-      thresholds = heat 90 97; })
-    (stat { title = "Load, 5 min"; expr = "node_load5{${m}}"; decimals = 2; description = "How many processor threads were wanted at once"; })
-    (stat { title = "Processor"; expr = ''machine_temperature_celsius{${m},part="Processor"}''; unit = "celsius"; decimals = 0; thresholds = heat 75 85; none = missing; })
-    (stat { title = "Hottest drive"; expr = "max(machine_drive_temperature_celsius{${m}})"; unit = "celsius"; decimals = 0; thresholds = heat 50 60; none = missing; })
-    (stat { title = if machine == "r720" then "Power" else "Power (CPU)"; expr = "machine_power_watts{${m}}"; unit = "watt"; decimals = 0; none = missing;
-      description = "The Dell measures the whole server. Spitfire can only measure its processor."; })
-    (stat { title = "Energy today"; expr = "increase(machine_energy_joules_total{${m}}[$__range]) / 3600000"; unit = "suffix: kWh"; decimals = 2; none = missing; extra.timeFrom = "now/d"; extra.hideTimeOverride = true; })
-    (stat { title = "Since start"; expr = "machine_energy_since_start_joules{${m}} / 3600000"; unit = "suffix: kWh"; decimals = 2; none = missing; })
-    (stat { title = "Exhaust air"; expr = ''machine_temperature_celsius{${m},part="Exhaust air"}''; unit = "celsius"; decimals = 0; thresholds = heat 45 50; none = missing; })
-    (stat { title = "Fans"; expr = "avg(machine_fan_rpm{${m}})"; unit = "rotrpm"; decimals = 0; none = missing; })
-    (stat { title = "Idle shutdown"; expr = "machine_idle_shutdown{${m}}"; text = true; none = if machine == "r720" then "–" else "always on"; })
+    ({
+      type = "stat"; title = title-of machine; inherit datasource;
+      description = "Energy is for the whole of the Dell, but only spitfire's processor.";
+      targets = lib.imap0 named-target strip;
+      fieldConfig = field-config strip;
+      timeFrom = "now/d"; hideTimeOverride = true;
+      options = {
+        colorMode = "value"; graphMode = "none"; justifyMode = "center"; textMode = "value_and_name"; wideLayout = false; orientation = "vertical";
+        text = { titleSize = 12; valueSize = 16; }; reduceOptions = calcs;
+      };
+    } // at (i * width) 0 width 3)
+    ({
+      type = "bargauge"; title = "${title-of machine}: how hard it's working"; inherit datasource;
+      description = "Storage is the fullest one, and drives the hottest one. Amber is worth a look; red needs one.";
+      targets = lib.imap0 named-target bars;
+      fieldConfig = lib.recursiveUpdate (field-config bars) { defaults = { min = 0; max = 100; noValue = "Off"; }; };
+      options = {
+        orientation = "horizontal"; displayMode = "basic"; valueMode = "text"; namePlacement = "left"; showUnfilled = true; sizing = "auto";
+        text.valueSize = 14; reduceOptions = calcs;
+      };
+    } // at (i * width) 3 width 6)
   ];
-  # A block for each machine, one under the other so that a phone keeps them apart
-  block = i: machine: [ ({
-    type = "text"; title = ""; transparent = true;
-    options = { mode = "markdown"; content = "## ${title-of machine}"; };
-  } // at 0 (7 + 8 * i) 24 2) ]
-    ++ lib.imap0 (n: tile: tile // at (lib.mod n 6 * 4) (9 + 8 * i + n / 6 * 3) 4 3) (tiles machine);
-  below = map (panel: lib.recursiveUpdate panel { gridPos.y = panel.gridPos.y + 7 + 8 * lib.length machines; });
 
   bytes = { unit = "bytes"; decimals = 1; };
-  panels = [
+  now = below 0 [
     (table {
       title = "Needs attention"; none = "Couldn't check: the readings aren't available";
       targets = lib.imap0 (i: expr: instant (lib.elemAt lib.upperChars i) expr) (problems ++ [ all-clear ]);
       columns = [ [ "problem" "Problem" ] [ "what" "Where" ] [ "detail" "Detail" ] [ "machine" "Seen by" ] ];
-      overrides = [ (override "Problem" { "custom.minWidth" = 190; "custom.cellOptions" = flagged; color.mode = "thresholds";
+      overrides = [ (override "Problem" { "custom.minWidth" = 215; "custom.cellOptions" = flagged; color.mode = "thresholds";
         thresholds = steps [ [ null critical ] ]; mappings = mapping { "Nothing needs attention" = [ "Nothing needs attention" good ]; }; }) ]
         ++ map (name: override name { noValue = " "; }) [ "Where" "Detail" ] ++ [ (override "Seen by" (named // { noValue = " "; })) ];
-    } // at 0 0 24 7)
-  ] ++ lib.concatLists (lib.imap0 block machines) ++ below [
+    } // at 0 0 14 7)
     (table {
       title = "Backups"; none = "–"; joined = "backup";
       description = "Kept while the Dell is off. Its own backups only count as overdue while it is on: until then, they are due.";
@@ -170,7 +179,33 @@ let
         }; "custom.cellOptions" = flagged; })
         (override "Last good backup" { unit = "dateTimeAsLocal"; })
       ];
-    } // at 0 0 12 7)
+    } // at 14 0 10 7)
+  ] ++ lib.concatLists (lib.imap0 (i: machine: below 7 (glance i machine)) machines);
+  graphs = [
+    (by-machine "Power" "watt" (m: "machine_power_watts{${m}}") { description = "The whole of the Dell, but only spitfire's processor"; } // at 0 0 6 6)
+    (by-machine "Processor in use" "percent" (m: ''100 * (1 - avg(rate(node_cpu_seconds_total{${m},mode="idle"}[$__rate_interval]))) and on() up{${m}} == 1'') { } // at 6 0 6 6)
+    (by-machine "Processor temperature" "celsius" (m: ''machine_temperature_celsius{${m},part="Processor"}'') { } // at 12 0 6 6)
+    (by-machine "Hottest drive" "celsius" (m: "max(machine_drive_temperature_celsius{${m}})") { } // at 18 0 6 6)
+    (graph {
+      title = "Fans"; unit = "rotrpm";
+      description = "Each of ${this}'s fans, and the average of the others'. Beside the hottest drive, which ${this}'s follow.";
+      targets = [ (target "A" (placed ''machine_fan_rpm{machine="${this}"}'') // { legendFormat = "${this}: {{position}}"; }) ]
+        ++ lib.imap1 (i: machine: target (lib.elemAt lib.upperChars i) ''avg(machine_fan_rpm{machine="${machine}"})''
+          // { legendFormat = title-of machine; }) (lib.tail machines);
+      overrides = machine-colours ++ lib.zipListsWith (place: colour: override "${this}: ${place}" { color = { mode = "fixed"; fixedColor = colour; }; })
+        [ "Processor" "Drive bays" "Base" ] ([ (lib.head colours) ] ++ lib.drop 2 colours);
+    } // at 0 6 6 6)
+    (by-machine "Memory in use" "percent" (m: "100 * (1 - node_memory_MemAvailable_bytes{${m}} / node_memory_MemTotal_bytes{${m}})") { } // at 6 6 6 6)
+    (by-machine "Network" "Bps" (m: ''sum(rate(node_network_receive_bytes_total{${m},device=~"en.*|eth.*"}[$__rate_interval]) + rate(node_network_transmit_bytes_total{${m},device=~"en.*|eth.*"}[$__rate_interval]))'') { } // at 12 6 6 6)
+    (by-machine "Drives, reading and writing" "Bps" (m: ''sum(rate(node_disk_read_bytes_total{${m},device=~"sd.*|nvme.*|vd.*"}[$__rate_interval]) + rate(node_disk_written_bytes_total{${m},device=~"sd.*|nvme.*|vd.*"}[$__rate_interval]))'') { } // at 18 6 6 6)
+    ({
+      type = "state-timeline"; title = "On and off"; inherit datasource;
+      targets = lib.imap0 (i: machine: target (lib.elemAt lib.upperChars i) ''up{machine="${machine}"}'' // { legendFormat = title-of machine; }) machines;
+      fieldConfig = { defaults = { mappings = mapping { "1" = [ "On" good ]; "0" = [ "Off" quiet ]; }; color = { mode = "fixed"; fixedColor = quiet; }; custom = { fillOpacity = 80; lineWidth = 0; }; }; overrides = [ ]; };
+      options = { showValue = "auto"; mergeValues = true; rowHeight = 0.6; legend = { showLegend = false; displayMode = "hidden"; placement = "bottom"; }; };
+    } // at 0 12 24 4)
+  ];
+  inside = [
     (table {
       title = "Virtual machines and containers"; none = "–"; joined = "guest";
       targets = [
@@ -186,14 +221,7 @@ let
         (override "Processor" { unit = "percent"; decimals = 0; })
         (override "Memory" bytes) (override "Of" bytes)
       ];
-    } // at 12 0 12 7)
-    (table {
-      title = "Busiest programs"; none = "–"; description = "100% is one processor thread kept busy";
-      targets = [ (instant "A" "max by (machine, where, process) (machine_process_cpu_percent)") (instant "B" "max by (machine, where, process) (machine_process_count)") ];
-      columns = [ [ "machine" "Server" ] [ "where" "Inside" ] [ "process" "Program" ] [ "Value #A" "Processor" ] [ "Value #B" "Copies" ] ];
-      sort = { displayName = "Processor"; desc = true; };
-      overrides = [ (override "Processor" { unit = "percent"; decimals = 0; }) ];
-    } // at 0 7 12 11)
+    } // at 0 0 12 7)
     (table {
       title = "Storage"; none = "–";
       targets = [
@@ -206,41 +234,31 @@ let
         (override "State" { mappings = mapping { "1" = [ "Healthy" good ]; "0" = [ "Fault" critical ]; }; "custom.cellOptions" = { type = "color-text"; }; })
         (override "Used" bytes) (override "Free" bytes)
       ];
-    } // at 12 7 12 6)
+    } // at 12 0 12 7)
     (table {
-      title = "Network"; none = "–";
+      title = "Busiest programs"; none = "–"; description = "100% is one processor thread kept busy";
+      targets = [ (instant "A" "max by (machine, where, process) (machine_process_cpu_percent)") (instant "B" "max by (machine, where, process) (machine_process_count)") ];
+      columns = [ [ "machine" "Server" ] [ "where" "Inside" ] [ "process" "Program" ] [ "Value #A" "Processor" ] [ "Value #B" "Copies" ] ];
+      sort = { displayName = "Processor"; desc = true; };
+      overrides = [ (override "Processor" { unit = "percent"; decimals = 0; }) ];
+    } // at 0 7 12 10)
+    (table {
+      title = "Addresses"; none = "–";
       targets = [ (instant "A" "machine_address") ];
       columns = [ [ "machine" "Server" ] [ "lan" "Home network" ] [ "tailscale" "Tailscale" ] ];
-    } // at 12 13 12 5)
-    ({
-      type = "state-timeline"; title = "On and off"; inherit datasource;
-      targets = lib.imap0 (i: machine: target (lib.elemAt lib.upperChars i) ''up{machine="${machine}"}'' // { legendFormat = title-of machine; }) machines;
-      fieldConfig = { defaults = { mappings = mapping { "1" = [ "On" good ]; "0" = [ "Off" quiet ]; }; color = { mode = "fixed"; fixedColor = quiet; }; custom = { fillOpacity = 80; lineWidth = 0; }; }; overrides = [ ]; };
-      options = { showValue = "auto"; mergeValues = true; rowHeight = 0.6; legend = { showLegend = false; displayMode = "hidden"; placement = "bottom"; }; };
-    } // at 0 18 24 5)
-    (by-machine "Power" "watt" (m: "machine_power_watts{${m}}") { description = "The whole of the Dell, but only spitfire's processor"; } // at 0 23 12 9)
-    (by-machine "Processor temperature" "celsius" (m: ''machine_temperature_celsius{${m},part="Processor"}'') { } // at 12 23 12 9)
-    (by-machine "Processor in use" "percent" (m: ''100 * (1 - avg(rate(node_cpu_seconds_total{${m},mode="idle"}[$__rate_interval]))) and on() up{${m}} == 1'') { } // at 0 32 12 9)
-    (by-machine "Memory in use" "percent" (m: "100 * (1 - node_memory_MemAvailable_bytes{${m}} / node_memory_MemTotal_bytes{${m}})") { } // at 12 32 12 9)
-    (by-machine "Hottest drive" "celsius" (m: "max(machine_drive_temperature_celsius{${m}})") { } // at 0 41 12 9)
-    (graph {
-      title = "Fans"; unit = "rotrpm";
-      description = "Each of ${this}'s fans, and the average of the others'. Beside the hottest drive, which ${this}'s follow.";
-      targets = [ (target "A" (placed ''machine_fan_rpm{machine="${this}"}'') // { legendFormat = "${this}: {{position}}"; }) ]
-        ++ lib.imap1 (i: machine: target (lib.elemAt lib.upperChars i) ''avg(machine_fan_rpm{machine="${machine}"})''
-          // { legendFormat = title-of machine; }) (lib.tail machines);
-      overrides = machine-colours ++ lib.zipListsWith (place: colour: override "${this}: ${place}" { color = { mode = "fixed"; fixedColor = colour; }; })
-        [ "Processor" "Drive bays" "Base" ] ([ (lib.head colours) ] ++ lib.drop 2 colours);
-    } // at 12 41 12 9)
-    (by-machine "Network, in and out together" "Bps" (m: ''sum(rate(node_network_receive_bytes_total{${m},device=~"en.*|eth.*"}[$__rate_interval]) + rate(node_network_transmit_bytes_total{${m},device=~"en.*|eth.*"}[$__rate_interval]))'') { } // at 0 50 12 9)
-    (by-machine "Drives, reading and writing together" "Bps" (m: ''sum(rate(node_disk_read_bytes_total{${m},device=~"sd.*|nvme.*|vd.*"}[$__rate_interval]) + rate(node_disk_written_bytes_total{${m},device=~"sd.*|nvme.*|vd.*"}[$__rate_interval]))'') { } // at 12 50 12 9)
-    (graph {
-      title = "Dell: exhaust and intake air"; unit = "celsius";
-      targets = [ (target "A" ''machine_temperature_celsius{part=~".* air"}'' // { legendFormat = "{{part}}"; }) ];
-      overrides = lib.zipListsWith (part: colour: override part { color = { mode = "fixed"; fixedColor = colour; }; })
-        [ "Exhaust air" "Intake air" ] (lib.drop 2 colours);
-    } // at 0 59 12 9)
-    (by-machine "Speed of the 18 busiest cores" "hertz" (m: "1000000 * machine_busy_core_mhz{${m}}") { } // at 12 59 12 9)
+    } // at 12 7 12 5)
+    (table {
+      title = "Since it last started"; none = "–"; joined = "machine";
+      description = "Energy since the last start, or since measuring began if that was later";
+      targets = [
+        (instant "A" "max by (machine) (machine_energy_since_start_joules) / 3600000")
+        (instant "B" "max by (machine, state) (machine_idle_shutdown)")
+      ];
+      columns = [ [ "machine" "Server" ] [ "Value #A" "Energy" ] [ "state" "Idle shutdown" ] ];
+      overrides = [ (override "Energy" { unit = "suffix: kWh"; decimals = 2; }) ];
+    } // at 12 12 12 5)
+  ];
+  more = [
     (table {
       title = "Fan profile"; none = "–";
       description = "How hard each of ${this}'s fans is asked to run as its hottest drive warms. Set in its configuration.";
@@ -251,13 +269,29 @@ let
         { matcher = { id = "byType"; options = "number"; }; properties = [ { id = "unit"; value = "percent"; } ]; }
         (override "celsius\\position" { displayName = "Hottest drive"; unit = "suffix: °C"; })
       ];
-    } // at 0 68 12 9)
+    } // at 0 0 8 7)
     (graph {
       title = "Fan speed asked for"; unit = "percent"; description = "Empty while the firmware has the fans";
       targets = [ (target "A" "machine_fan_target_percent" // { legendFormat = "{{position}}"; }) ];
       overrides = lib.zipListsWith (place: colour: override place { color = { mode = "fixed"; fixedColor = colour; }; })
         [ "Drive bays" "Base" ] (lib.drop 2 colours);
-    } // at 12 68 12 9)
+    } // at 8 0 8 7)
+    (graph {
+      title = "Dell: exhaust and intake air"; unit = "celsius";
+      targets = [ (target "A" ''machine_temperature_celsius{part=~".* air"}'' // { legendFormat = "{{part}}"; }) ];
+      overrides = lib.zipListsWith (part: colour: override part { color = { mode = "fixed"; fixedColor = colour; }; })
+        [ "Exhaust air" "Intake air" ] (lib.drop 2 colours);
+    } // at 16 0 8 7)
+    (by-machine "Speed of the 18 busiest cores" "hertz" (m: "1000000 * machine_busy_core_mhz{${m}}") { } // at 0 7 8 7)
+  ];
+
+  folded = y: title: panels: {
+    type = "row"; inherit title; collapsed = true; gridPos = { x = 0; inherit y; w = 24; h = 1; };
+    panels = below (y + 1) panels;
+  };
+  panels = now ++ below 16 graphs ++ [
+    (folded 32 "Programs, virtual machines, storage and addresses" inside)
+    (folded 33 "Fan profile, air temperatures and core speeds" more)
   ];
 in {
   uid = "servers";
@@ -271,5 +305,7 @@ in {
   graphTooltip = 1;
   templating.list = [ ];
   annotations.list = [ ];
-  panels = lib.imap1 (id: panel: panel // { inherit id; }) panels;
+  panels = lib.imap1 (id: panel: panel // { inherit id; } // lib.optionalAttrs (panel ? panels) {
+    panels = lib.imap1 (n: inner: inner // { id = 100 * id + n; }) panel.panels;
+  }) panels;
 }
