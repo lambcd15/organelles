@@ -12,6 +12,8 @@ let
   # the relay's account, where only a secret names it
   address = if relay != null && email == null && relay.username == null
     then config.site.apps.mail.secrets.relay-username else null;
+  recipient = config.site.secrets.notify-email;
+  has-recipient = relay != null && builtins.pathExists recipient.file;
   spool = "/var/spool/notify";
   settings = (pkgs.formats.json { }).generate "notify.json" {
     inherit email spool;
@@ -50,7 +52,8 @@ in {
     serviceConfig = {
       Type = "oneshot";
       ExecStart = "${lib.getExe pkgs.python3} -I ${./notify.py} ${settings} send ${topic.credentials.notify}"
-        + lib.optionalString (address != null) " ${address.credentials.notify}";
+        + lib.optionalString (address != null) " --from-file ${address.credentials.notify}"
+        + lib.optionalString has-recipient " --to-file ${recipient.credentials.notify}";
       Restart = "on-failure";
       RestartSec = "5min";
       ReadWritePaths = [ spool ];
