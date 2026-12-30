@@ -12,6 +12,55 @@ let
     export SFTPGO_DEFAULT_ADMIN_PASSWORD="$(< ${admin-password})"
     exec ${sftpgo-pkg}/bin/sftpgo serve ${utils.escapeSystemdExecArgs config.services.sftpgo.extraArgs}
   '';
+  # The username and display name of whoever is signing in
+  username = "{{.Name}}";
+  TiB = 1024 * 1024 * 1024 * 1024;
+  read-only = [ "list" "download" "copy" ];
+  folders = {
+    shared = {
+      path = "/data/home/shared";
+      mounts = [ { virtual_path = "/Shared"; quota_size = 10 * TiB; } ];
+      permissions."/Shared" = read-only;
+    };
+  } // lib.optionalAttrs config.services.immich.enable {
+    immich = {
+      path = "${config.services.immich.mediaLocation}/library";
+      mounts = [ { virtual_path = "/Photos"; subpath = username; } ];
+      permissions."/Photos" = read-only;
+    };
+  } // lib.optionalAttrs config.services.paperless.enable {
+    paperless = {
+      path = "${config.services.paperless.mediaDir}/documents/archive";
+      mounts = [ { virtual_path = "/Documents/Archive"; subpath = username; } ];
+      permissions."/Documents/Archive" = read-only;
+    };
+  };
+  user = {
+    status = 1;
+    inherit username;
+    email = "{{.IDPFieldemail}}";
+    home_dir = "/data/home/${username}";
+    quota_size = TiB;
+    permissions = lib.mergeAttrsList ([ { "/" = [ "*" ]; } ] ++ lib.mapAttrsToList (_: folder: folder.permissions or { }) folders);
+    virtual_folders = lib.concatLists (lib.mapAttrsToList (name: folder: map (mount: { inherit name; } // mount) (folder.mounts or [ ])) folders);
+  };
+  # Entries are matched by name, so renaming one leaves the old one in the database
+  data = {
+    version = 17;
+    folders = lib.mapAttrsToList (name: folder: { inherit name; mapped_path = folder.path; }) folders;
+    event_actions = [ {
+      name = "Auto-create users";
+      type = 13; # identity provider account check
+      options.idp_config = { mode = 1; template_user = builtins.toJSON user; }; # create only, as updating resets limits
+    } ];
+    event_rules = [ {
+      name = "Auto-create OIDC user";
+      status = 1;
+      trigger = 7; # identity provider login
+      conditions.idp_login_event = 1; # users, not admins
+      actions = [ { name = "Auto-create users"; order = 1; relation_options.execute_sync = true; } ];
+    } ];
+  };
 in {
   site.apps.sftpgo.enabled = true;
 
@@ -24,10 +73,11 @@ in {
     package = sftpgo-pkg;
     extraReadWriteDirs = [ "/data/home" ];
     dataDir = app.dir;
+    loadDataFile = pkgs.writeText "sftpgo-data.json" (builtins.toJSON data);
     settings = {
       common = {
         upload_mode = 2;
-        defender.enable = true;
+        defender.enabled = true;
         proxy_protocol = 1;
         proxy_allowed = [ "127.0.0.1" ];
         proxy_skipped = [ ];
@@ -103,6 +153,7 @@ in {
 
   services.authelia-online.units = [ "sftpgo" ];
   systemd.services.sftpgo = {
+    environment.SFTPGO_LOADDATA_MODE = "0"; # update what already exists
     serviceConfig = {
       ExecStart = lib.mkForce sftpgo-exec;
       UMask = lib.mkForce "0007";
@@ -121,52 +172,3 @@ in {
     }
     '';
 }
-
-  # -- Configuration --
-
-  /*
-Virtual folders:
-- backedup: Local disk (/data/home/backedup)
-- immich: Local disk (/data/immich/library)
-- paperless: Local disk (/data/paperless/media/documents/archive)
-- shared: Local disk (/data/home/shared)
-
-Action(Auto-create users): Identity Provider account check/Create if it doesn't exist:
-(the other mode resets a person's own limit and access at every sign-in)
-{
-    "status": 1,
-    "username": "{{.Name}}",
-    "email": "{{.IDPFieldemail}}",
-    "home_dir": "/data/home/{{.Name}}",
-    "quota_size": 1099511627776,
-    "permissions": {
-        "/": ["*"],
-        "/Photos": ["list", "download", "copy"],
-        "/Shared": ["list", "download", "copy"],
-        "/Documents/Archive": ["list", "download", "copy"]
-    },
-    "virtual_folders": [
-        {
-            "name": "shared",
-            "virtual_path": "Shared"
-        },
-        {
-            "name": "immich",
-            "virtual_path": "Photos",
-            "subpath": "{{.Name}}"
-        },
-        {
-            "name": "paperless",
-            "virtual_path": "Documents/Archive",
-            "subpath": "{{.Name}}"
-        }
-    ]
-}
-
-Action(New user skeleton): Filesystem/Create directories:
-/Backed up/{{.IDPFieldname}}
-
-Rule(Auto-create OIDC user): Identity Provider Logins/User login:
-- Actions:
-  - Auto-create users [synchronous]
-*/
