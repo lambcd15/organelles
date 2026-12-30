@@ -18,11 +18,12 @@
 
   outputs = inputs: let
     mkSite = import ./site/mk-site.nix inputs;
-  in mkSite {
-    inherit (inputs) self;
-    conf = ./conf;
-    secrets = ./secrets;
-  } // {
-    lib = { inherit mkSite; };
+    site = mkSite {
+      inherit (inputs) self;
+      conf = ./conf;
+      secrets = ./secrets;
+    };
+  in site // {
+    lib = site.lib // { inherit mkSite; };
   };
 }

@@ -441,13 +441,13 @@ if [ -z "${INHIBIT_UPDATE_CHECK:-}" ]; then
     self_update
 fi
 
-sysname="$(gum spin --title="Reading the flake" --show-stdout -- nix eval --raw "$site_dir#minimalConfigurations" \
+sysname="$(gum spin --title="Reading the flake" --show-stdout -- nix eval --raw "$site_dir#lib.minimalConfigurations" \
     --apply 'systems: builtins.concatStringsSep "\n" (builtins.attrNames systems)' | gum choose --header=" System designation")"
 gum join "$(gum style --foreground=72 "System:")" "$sysname"
 
 # What the system mounts says how to lay out its drives.
 layout="$(gum spin --title="Reading ${sysname}'s configuration" --show-stdout -- \
-    nix eval --raw "$site_dir#minimalConfigurations.$sysname.config.fileSystems" \
+    nix eval --raw "$site_dir#lib.minimalConfigurations.$sysname.config.fileSystems" \
     --apply 'mounts: mounts."/".fsType + (if mounts ? "/data" then " data" else "")')"
 read -r root_fs has_data <<<"$layout"
 
@@ -472,7 +472,7 @@ if ! gum confirm --affirmative="Continue" --negative="Abort" "Proceed with NixOS
     gum join --align=center --vertical \
         "$(gum style --foreground=217 "Remaining install steps")" \
         "$(gum style --border=rounded --border-foreground=217 \
-"1. nix build --store ${MNT} --out-link ${MNT}/tmp/system ${site_dir}#minimalConfigurations.${sysname}.config.system.build.toplevel
+"1. nix build --store ${MNT} --out-link ${MNT}/tmp/system ${site_dir}#lib.minimalConfigurations.${sysname}.config.system.build.toplevel
 2. nixos-install --root ${MNT} --system \$(readlink ${MNT}/tmp/system) --no-root-passwd
 3. umount -R ${MNT}
 4. shutdown -h now")"
@@ -483,7 +483,7 @@ fi
 # with its space, taking what it can from this one's
 mkdir -m 1777 -p "$MNT/tmp"
 TMPDIR="$MNT/tmp" nix build --store "$MNT" --extra-substituters "auto?trusted=1" --out-link "$MNT/tmp/system" \
-    "$site_dir#minimalConfigurations.$sysname.config.system.build.toplevel"
+    "$site_dir#lib.minimalConfigurations.$sysname.config.system.build.toplevel"
 nixos-install --root "$MNT" --system "$(readlink "$MNT/tmp/system")" --no-root-passwd
 rm "$MNT/tmp/system"
 umount -R "${MNT}"
