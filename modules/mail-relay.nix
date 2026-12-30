@@ -23,7 +23,7 @@ let
     tls on
     tls_starttls ${if relay.port == 465 then "off" else "on"}
     auth on
-    user ${relay.username}
+    ${lib.optionalString (relay.username != null) "user ${relay.username}"}
     passwordeval "cat ${secrets.stalwart-relay.credentials.mail-relay}"
     ${lib.optionalString (relay.from != null) ''
       from ${relay.from}
@@ -31,6 +31,12 @@ let
       set_from_header on
     ''}
   '';
+  # msmtp has no command for the user as it has for the password, so it is added as the unit starts
+  add-user = pkgs.writeShellScript "msmtprc-user" ''
+    umask 077
+    { cat ${account}; printf 'user %s\n' "$(cat ${secrets.relay-username.credentials.mail-relay})"; } > "$RUNTIME_DIRECTORY/msmtprc"
+  '';
+  secret-user = relay.username == null;
 in {
   config = lib.mkIf (domains == { } && relay != null) {
     site.dns.records = relay.records;
@@ -45,8 +51,11 @@ in {
       serviceConfig = {
         # %%F is msmtpd's envelope sender, escaped for systemd
         ExecStart = "${msmtp}/bin/msmtpd --port=${toString ports.submission-local.port} --log=syslog "
-          + "--command='${msmtp}/bin/msmtp --file=${account} --from=%%F --'";
+          + "--command='${msmtp}/bin/msmtp --file=${if secret-user then "/run/mail-relay/msmtprc" else account} --from=%%F --'";
         DynamicUser = true;
+        RuntimeDirectory = "mail-relay";
+        RuntimeDirectoryMode = "0700";
+        ExecStartPre = lib.mkIf secret-user add-user;
         Restart = "on-failure";
       };
     };

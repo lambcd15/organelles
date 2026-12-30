@@ -229,9 +229,9 @@ in {
     server = {
       admin = {
         hashedPassword = lib.mkOption {
-          type = lib.types.str;
-          default = "";
-          description = "Hashed password for the admin user";
+          type = lib.types.nullOr lib.types.str;
+          default = null;
+          description = "Hashed password for the admin user; null keeps it in secrets/credentials/admin-password-hash.age";
         };
         authorizedKeys = lib.mkOption {
           type = lib.types.listOf lib.types.str;
