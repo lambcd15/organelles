@@ -2,7 +2,8 @@
 
 # Drive self-tests, wear and reports. smartd runs the tests and raises a fault within half an
 # hour; drive-health reads every drive daily into /run/drive-health/status.json, which anything
-# may read, and keeps what it needs to see a drive change. Needs the notify module.
+# may read, and keeps what it needs to see a drive change. drive-heat reads their temperatures every
+# ten minutes. Needs the notify module.
 
 let
   smartmontools = pkgs.smartmontools;
@@ -55,6 +56,15 @@ in {
   systemd.timers.drive-health = {
     wantedBy = [ "timers.target" ];
     timerConfig = { OnBootSec = "5min"; OnUnitActiveSec = "1d"; };
+  };
+
+  systemd.services.drive-heat = lib.recursiveUpdate service {
+    description = "Alert on a drive that is too hot";
+    serviceConfig.ExecStart = "${program} heat";
+  };
+  systemd.timers.drive-heat = {
+    wantedBy = [ "timers.target" ];
+    timerConfig = { OnBootSec = "10min"; OnUnitActiveSec = "10min"; };
   };
 
   systemd.services.drive-report = lib.recursiveUpdate service {
