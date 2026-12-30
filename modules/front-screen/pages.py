@@ -201,7 +201,7 @@ class Overview(Card):
 
     def sample(self):
         return {
-            "host": "spitfire", "address": "192.168.0.201", "uptime": 266400, "cpu": 12.0, "temp": 48,
+            "host": "spitfire", "address": "192.0.2.10", "uptime": 266400, "cpu": 12.0, "temp": 48,
             "memory": [3.6 * 2**30, 14 * 2**30], "apps": [6, 6],
             "data": {"free": 29.4 * 2**40, "total": 29.9 * 2**40, "percent": 1},
         }

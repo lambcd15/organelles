@@ -103,7 +103,7 @@ in {
       default = 3 * 1024 * 1024 * 1024 * 1024;
       description = "Free space below which the oldest snapshot is dropped, one an hour";
     };
-    timezone = lib.mkOption { type = lib.types.str; default = "Australia/Perth"; description = "What the schedules' times are in"; };
+    timezone = lib.mkOption { type = lib.types.str; default = "UTC"; example = "Etc/GMT-8"; description = "What the schedules' times are in"; };
   };
 
   config = {
