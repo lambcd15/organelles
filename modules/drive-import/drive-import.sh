@@ -3,7 +3,7 @@
 
 mapfile -t request < "$REQUEST"
 rm -f "$REQUEST"
-device=${request[0]} name=${request[1]} partial=${request[2]:-}
+device=${request[0]} name=${request[1]} partial=${request[2]:-} once=${request[3]:-}
 staging=$STORE/.staging
 
 say() { echo "$*"; }
@@ -65,6 +65,16 @@ if [ "$status" -ne 0 ] || [ "$copied" -lt "$found" ]; then
 fi
 
 say "Adding it to the shared folder"
+if [ -n "$once" ]; then
+  if ! import-once add "$name"; then
+    say "The files could not all be added to the shared folder. Import the drive again to carry on."
+    journalctl "_SYSTEMD_INVOCATION_ID=$INVOCATION_ID" -n 30 --no-pager -o cat | notify "Import of $name stopped" || true
+    exit 1
+  fi
+  say "Done: \"$name\" is in the shared folder. The drive was not changed, and can be unplugged."
+  journalctl "_SYSTEMD_INVOCATION_ID=$INVOCATION_ID" -n 30 --no-pager -o cat | notify "Import of $name finished" || true
+  exit
+fi
 rm -rf "$staging"
 cp -rL --reflink=always --preserve=timestamps "$STORE/$name" "$staging" || fail "The files could not be laid out."
 made=$(find "$staging" -type f -printf x | wc -c)
