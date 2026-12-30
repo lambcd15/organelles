@@ -17,10 +17,12 @@ modules: with modules; {
         data-mounts
         data-protection
         drive-health
+        drive-import
         front-screen
         hardware-nas
         home-assistant
         immich
+        monitoring
         notify
         sftpgo
         storage-limits
