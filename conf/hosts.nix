@@ -23,6 +23,7 @@ modules: with modules; {
         immich
         notify
         sftpgo
+        storage-limits
       ];
     };
   };
