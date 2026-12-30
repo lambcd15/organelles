@@ -6,18 +6,26 @@
 # sendoff keeps one copy of each distinct file in the store, and links to it from a tree per drive.
 # SFTPGo leaves links out of zips and gives the wrong size for them over WebDAV, so the shared folder
 # gets ordinary files instead, reflinked so that they take no more space.
+#
+# With --once, a file that the shared folder has already is left out and listed in a note there.
 
 let
   store = "/data/imports";
   shared = "/data/home/shared";
   # sendoff's copy of its catalogue, kept with the store so that the two are only ever deleted together
   cache = "${store}/.cache";
+  # What --once knows of the shared folder. Apart from the store, which can be deleted.
+  index = "/data/imports-index";
   request = "/run/drive-import/request";
   sendoff = pkgs.callPackage ./package.nix { };
+  once = pkgs.writers.writePython3Bin "import-once" {
+    libraries = [ pkgs.python3Packages.blake3 ];
+    flakeIgnore = [ "E501" ];
+  } ./once.py;
   tool = name: file: pkgs.writeShellApplication {
     inherit name;
-    runtimeInputs = [ notify sendoff pkgs.coreutils pkgs.findutils pkgs.gawk pkgs.gnugrep pkgs.systemd pkgs.util-linux ];
-    runtimeEnv = { STORE = store; SHARED = shared; REQUEST = request; XDG_CACHE_HOME = cache; };
+    runtimeInputs = [ notify sendoff once pkgs.coreutils pkgs.findutils pkgs.gawk pkgs.gnugrep pkgs.systemd pkgs.util-linux ];
+    runtimeEnv = { STORE = store; SHARED = shared; INDEX = index; REQUEST = request; XDG_CACHE_HOME = cache; };
     text = builtins.readFile file;
   };
 in {

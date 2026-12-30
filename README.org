@@ -71,3 +71,11 @@ copy stays in =/data/imports=, and is how the next drive's duplicates are recogn
 while there may be more drives to import. Deleting an imported file from the shared folder frees no
 space until =/data/imports= is deleted too. That loses no file from the shared folder, but later
 imports store again whatever they share with earlier ones, and need new names.
+
+With =--once=, or yes to the last question, a file that the shared folder has already is left out, so
+each file is there once. =Repeated files.txt= in the shared folder says where each one kept was also
+found. Files moved or renamed there still count, and so do uploads. Files edited or deleted do not.
+The drive is imported that way from then on. It never removes what is in the shared folder. A
+program or project may not work with files left out: =sudo import-drive whole DRIVE/FOLDER= puts them
+back, sharing their space. What it knows is in =/data/imports-index=, so unlike the above, it still
+stores nothing twice after =/data/imports= is deleted.
