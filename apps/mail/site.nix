@@ -178,6 +178,12 @@ in {
         description = "The password at the mail relay, ${config.site.mail.relay.host}";
         units = if hosted then stalwart else { mail-relay = config.site.hosts; };
       };
+    } // lib.optionalAttrs (!hosted && config.site.mail.relay != null && config.site.mail.relay.username == null) {
+      relay-username = {
+        kind = "credential";
+        description = "The account at the mail relay, ${config.site.mail.relay.host}";
+        units.mail-relay = config.site.hosts;
+      };
     } // lib.optionalAttrs hosted ({
       bulwark-session = { kind = "key"; generate = "rand"; units = [ "bulwark" ]; };
       meilisearch-stalwart = { kind = "key"; generate = "meilisearch"; units = stalwart; };
@@ -265,8 +271,9 @@ in {
             description = "The relay's submission port: 465 for implicit TLS, otherwise STARTTLS";
           };
           username = mkOption {
-            type = types.str;
-            description = "Who the relay is signed in to as";
+            type = types.nullOr types.str;
+            default = null;
+            description = "Who the relay is signed in to as; null, where there are no `domains`, keeps it in secrets/credentials/relay-username.age";
           };
           spf = mkOption {
             type = types.str;

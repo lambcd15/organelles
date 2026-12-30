@@ -1,7 +1,7 @@
 """Queue a message to the server's owner, and send what is queued.
 
 notify.py SETTINGS queue [--urgent] [--html FILE] SUBJECT < message
-notify.py SETTINGS send TOPIC_FILE
+notify.py SETTINGS send TOPIC_FILE [ADDRESS_FILE]
 """
 
 import argparse
@@ -23,7 +23,7 @@ def queue(settings, args):
         "at": time.time(), "subject": args.subject, "text": sys.stdin.read(),
         "html": args.html.read_text() if args.html else None,
         # each route is struck off as it succeeds, so a retry repeats neither
-        "routes": (["mail"] if settings["email"] else []) + (["phone"] if args.urgent or not settings["email"] else []),
+        "routes": (["mail"] if settings["mail"] else []) + (["phone"] if args.urgent or not settings["mail"] else []),
     }
     path = pathlib.Path(settings["spool"], f"{time.time_ns()}-{os.getpid()}.json")
     save(path, message)
@@ -63,6 +63,8 @@ def phone(settings, message, topic):
 
 def send(settings, args):
     topic = args.topic_file.read_text().strip()
+    if args.address_file:
+        settings["email"] = args.address_file.read_text().strip()
     failed = False
     for path in sorted(pathlib.Path(settings["spool"]).glob("*.json")):
         message = json.loads(path.read_text())
@@ -96,6 +98,7 @@ def main():
     queued.set_defaults(run=queue)
     sending = commands.add_parser("send")
     sending.add_argument("topic_file", type=pathlib.Path)
+    sending.add_argument("address_file", type=pathlib.Path, nargs="?", help="who mail goes to, if not in the settings")
     sending.set_defaults(run=send)
     args = parser.parse_args()
     args.run(args.settings, args)
