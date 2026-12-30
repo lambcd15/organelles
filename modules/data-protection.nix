@@ -1,7 +1,7 @@
 { config, lib, pkgs, notify, ... }:
 
 # Looks after /data over time: dated read-only snapshots to undo deletions, and a monthly scrub
-# that reports what it found.
+# that reports what it found. Another machine can fetch the snapshots over ssh, and nothing else.
 #
 # Nothing here is a subvolume of its own, so one snapshot of /data's root covers every app's files
 # and databases at the same instant.
@@ -104,9 +104,16 @@ in {
       description = "Free space below which the oldest snapshot is dropped, one an hour";
     };
     timezone = lib.mkOption { type = lib.types.str; default = "Etc/GMT-8"; description = "What the schedules' times are in"; };
+    backup = {
+      key = lib.mkOption { type = lib.types.nullOr lib.types.str; default = null; description = "Public key of the machine that fetches backups"; };
+      from = lib.mkOption { type = lib.types.str; default = "192.168.0.202"; description = "Address it connects from"; };
+    };
   };
 
   config = {
+    # Can only read the snapshots, but does so as root to see everyone's files
+    users.users.root.openssh.authorizedKeys.keys = lib.optional (cfg.backup.key != null)
+      ''restrict,from="${cfg.backup.from}",command="${lib.getExe pkgs.rrsync} -ro ${dir}" ${cfg.backup.key}'';
     systemd.services = lib.mapAttrs (_: service: service // {
       unitConfig.RequiresMountsFor = [ "/data" ];
       serviceConfig = { Type = "oneshot"; Nice = 19; IOSchedulingClass = "idle"; } // service.serviceConfig;
