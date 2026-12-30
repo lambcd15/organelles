@@ -4,6 +4,19 @@ let
   app = config.site.apps.home-assistant;
   ha-state = "/var/lib/hass/state";
   ha-state-files = [ "home-assistant_v2.db" "automations.yaml" ];
+  # In configuration.yaml these would only be tried for five minutes, then dropped unless someone
+  # confirmed them in the browser. Version 1 of the stored form is the settings alone, which Home
+  # Assistant fills in and brings up to date itself.
+  http-settings = pkgs.writeText "hass-http.json" (builtins.toJSON {
+    version = 1;
+    key = "http";
+    data = {
+      server_host = [ "127.0.0.1" ];
+      server_port = app.port;
+      use_x_forwarded_for = true;
+      trusted_proxies = [ "127.0.0.1" ];
+    };
+  });
   hax-bambu = pkgs.home-assistant.python3Packages.callPackage ./packages/ha-bambu.nix { };
   hax-bom = pkgs.home-assistant.python3Packages.callPackage ./packages/ha-bom.nix { };
   hax-vzug = pkgs.home-assistant.python3Packages.callPackage ./packages/ha-vzug.nix { };
@@ -36,6 +49,7 @@ in {
     ensure_file "$config_dir/automations.yaml" '[]'
     ensure_file "$config_dir/scripts.yaml" '{}'
     ensure_file "$config_dir/scenes.yaml" '[]'
+    install -D -m 600 ${http-settings} "$config_dir/.storage/http"
   '';
 
   systemd.tmpfiles.rules = [
@@ -84,13 +98,6 @@ in {
       universal-remote-card
     ];
     config = {
-      http = {
-        base_url = app.url;
-        server_host = [ "127.0.0.1" ];
-        server_port = app.port;
-        use_x_forwarded_for = true;
-        trusted_proxies = "127.0.0.1";
-      };
       default_config = {};
       automation = "!include automations.yaml";
       script = "!include scripts.yaml";
