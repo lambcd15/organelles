@@ -1,5 +1,7 @@
 # sudo import-drive                            pick a drive and import it
-# sudo import-drive DEVICE NAME [--partial]    the same without questions
+# sudo import-drive DEVICE NAME [--partial] [--once]
+#                                              the same without questions
+# sudo import-drive whole DRIVE/FOLDER         put back what --once left out of a folder
 # sudo import-drive status|stop
 
 unit=drive-import.service
@@ -21,11 +23,16 @@ follow() {
 
 case ${1:-} in
   -h|--help|help)
-    echo "usage: sudo import-drive [DEVICE NAME [--partial] | status | stop]"
+    echo "usage: sudo import-drive [DEVICE NAME [--partial] [--once] | whole DRIVE/FOLDER | status | stop]"
     exit ;;
   status)
     if [ -e "$STORE/files.sqlite" ]; then sendoff --status "$STORE"; else echo "Nothing has been imported yet."; fi
     if running; then follow; else echo "No import is running."; fi
+    exit ;;
+  whole)
+    [ -n "${2:-}" ] || die "say which folder, as DRIVE/FOLDER"
+    ! running || die "an import is running; wait for it to end"
+    import-once whole "$2"
     exit ;;
   stop)
     running || die "no import is running"
@@ -40,8 +47,14 @@ if running; then
   exit
 fi
 
-device=${1:-} name=${2:-} partial=${3:-}
-[ -z "$partial" ] || [ "$partial" = --partial ] || die "unknown option $partial"
+device=${1:-} name=${2:-} partial='' once='' ask=''
+for option in "${@:3}"; do
+  case $option in
+    --partial) partial=$option ;;
+    --once) once=$option ;;
+    *) die "unknown option $option" ;;
+  esac
+done
 
 if [ -z "$device" ]; then
   # Partitions, and drives without any, that came in over USB
@@ -68,11 +81,21 @@ device=$(readlink -f "$device")
 if [ -z "$name" ]; then
   echo "Everyone with a storage account can open what is in the shared folder."
   read -rp "Name for its folder there: " name
+  ask=1
 fi
 [[ $name =~ ^[A-Za-z0-9][A-Za-z0-9\ ._-]*$ ]] || die "use letters, numbers, spaces, dots, - and _ in the name"
-case $name in content|files.sqlite*) die "sendoff uses that name itself; pick another" ;; esac
+case $name in content|files.sqlite*|"Repeated files.txt") die "that name is taken; pick another" ;; esac
+if [ -z "$once" ] && import-once knows "$name"; then
+  echo "\"$name\" was imported with --once before, so it is again."
+  once=--once
+fi
+if [ -z "$once" ] && [ -n "$ask" ]; then
+  echo "Files that the shared folder has already can be left out, and listed in \"Repeated files.txt\" there."
+  read -rp "Leave them out? [y/N] " answer
+  case $answer in [Yy]*) once=--once ;; esac
+fi
 
 install -d -m 0700 "$(dirname "$REQUEST")"
-printf '%s\n' "$device" "$name" "$partial" > "$REQUEST"
+printf '%s\n' "$device" "$name" "$partial" "$once" > "$REQUEST"
 systemctl start $unit
 follow
