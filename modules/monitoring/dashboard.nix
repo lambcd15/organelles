@@ -28,6 +28,12 @@ let
   flagged = { type = "color-background"; mode = "basic"; };
   named = { mappings = mapping (lib.genAttrs machines (machine: [ (title-of machine) "text" ])); };
 
+  this = lib.head machines;
+  # Fans by where they sit, which the fan profile says for those it runs: as it is now, for the past too
+  placed = fans: let profile = "(last_over_time(machine_fan_profile_percent[1d]) @ end())"; in
+    ''label_map(${fans} * on(machine, fan) group_left(position) (max by (machine, fan, position) (${profile}) * 0 + 1)
+      or label_copy(${fans} unless on(machine, fan) ${profile}, "fan", "position"), "position", "it8613 fan2", "Processor")'';
+
   # One figure
   stat = { title, expr, unit ? "none", decimals ? null, thresholds ? plain, mappings ? [ ], none ? "–", description ? "", text ? false, extra ? { } }:
     {
@@ -68,11 +74,11 @@ let
   } // args);
   heat = warn: bad: steps [ [ null "text" ] [ warn warning ] [ bad critical ] ];
 
-  table = { title, targets, columns, joined ? null, none, description ? "", overrides ? [ ], sort ? null }: {
+  table = { title, targets, columns, joined ? null, matrix ? null, none, description ? "", overrides ? [ ], sort ? null }: {
     type = "table"; inherit title description datasource targets;
     fieldConfig = { defaults = { noValue = none; custom = { align = "left"; minWidth = 50; }; }; overrides = [ (override "Server" named) ] ++ overrides; };
     options = { showHeader = true; cellHeight = "sm"; } // lib.optionalAttrs (sort != null) { sortBy = [ sort ]; };
-    transformations = (if joined != null then [ { id = "joinByField"; options = { byField = joined; mode = "outer"; }; } ]
+    transformations = if matrix != null then [ { id = "groupingToMatrix"; options = matrix; } ] else (if joined != null then [ { id = "joinByField"; options = { byField = joined; mode = "outer"; }; } ]
       else lib.optional (lib.length targets > 1) { id = "merge"; options = { }; }) ++ [
       { id = "filterFieldsByName"; options.include.names = map lib.head columns; }
       { id = "organize"; options = {
@@ -96,7 +102,8 @@ let
     (problem "part" "none" "Too hot" ''machine_temperature_celsius{part="Processor"} > 85'')
     (problem "drive" "none" "Too hot" "machine_drive_temperature_celsius > 60")
     (problem "machine" "none" "Readings have stopped" "time() - node_textfile_mtime_seconds > 600")
-    (problem "machine" "none" "Readings have stopped" ''up{machine="${lib.head machines}"} == 0'')
+    (problem "machine" "none" "Readings have stopped" ''up{machine="${this}"} == 0'')
+    (problem "machine" "state" "Fans aren't following the drives" ''machine_fan_control{state!="Following the drives"}'')
     # silence about backups isn't good news
     ''label_set(absent(last_over_time(backup_expected[60d])), "problem", "No word on backups", "what", "any server")''
   ];
@@ -106,7 +113,7 @@ let
   tiles = machine: let
     m = ''machine="${machine}"'';
     # what this server lacks it never reports; the others may just be off
-    missing = if machine == lib.head machines then "not reported" else "–";
+    missing = if machine == this then "not reported" else "–";
   in [
     (stat { title = "Now"; expr = ''up{${m}}''; mappings = mapping { "1" = [ "On" good ]; "0" = [ "Off" quiet ]; }; })
     (stat { title = "On for"; expr = "time() - node_boot_time_seconds{${m}}"; unit = "dtdurations"; decimals = 0; })
@@ -117,8 +124,8 @@ let
     (stat { title = "Hottest drive"; expr = "max(machine_drive_temperature_celsius{${m}})"; unit = "celsius"; decimals = 0; thresholds = heat 50 60; none = missing; })
     (stat { title = if machine == "r720" then "Power" else "Power (CPU)"; expr = "machine_power_watts{${m}}"; unit = "watt"; decimals = 0; none = missing;
       description = "The Dell measures the whole server. Spitfire can only measure its processor."; })
-    (stat { title = "Energy today"; expr = "increase(machine_energy_joules_total{${m}}[$__range]) / 3600000"; unit = "kwatth"; decimals = 2; none = missing; extra.timeFrom = "now/d"; extra.hideTimeOverride = true; })
-    (stat { title = "Since start"; expr = "machine_energy_since_start_joules{${m}} / 3600000"; unit = "kwatth"; decimals = 2; none = missing; })
+    (stat { title = "Energy today"; expr = "increase(machine_energy_joules_total{${m}}[$__range]) / 3600000"; unit = "suffix: kWh"; decimals = 2; none = missing; extra.timeFrom = "now/d"; extra.hideTimeOverride = true; })
+    (stat { title = "Since start"; expr = "machine_energy_since_start_joules{${m}} / 3600000"; unit = "suffix: kWh"; decimals = 2; none = missing; })
     (stat { title = "Exhaust air"; expr = ''machine_temperature_celsius{${m},part="Exhaust air"}''; unit = "celsius"; decimals = 0; thresholds = heat 45 50; none = missing; })
     (stat { title = "Fans"; expr = "avg(machine_fan_rpm{${m}})"; unit = "rotrpm"; decimals = 0; none = missing; })
     (stat { title = "Idle shutdown"; expr = "machine_idle_shutdown{${m}}"; text = true; none = if machine == "r720" then "–" else "always on"; })
@@ -216,7 +223,15 @@ let
     (by-machine "Processor in use" "percent" (m: ''100 * (1 - avg(rate(node_cpu_seconds_total{${m},mode="idle"}[$__rate_interval]))) and on() up{${m}} == 1'') { } // at 0 32 12 9)
     (by-machine "Memory in use" "percent" (m: "100 * (1 - node_memory_MemAvailable_bytes{${m}} / node_memory_MemTotal_bytes{${m}})") { } // at 12 32 12 9)
     (by-machine "Hottest drive" "celsius" (m: "max(machine_drive_temperature_celsius{${m}})") { } // at 0 41 12 9)
-    (by-machine "Fans, average" "rotrpm" (m: "avg(machine_fan_rpm{${m}})") { } // at 12 41 12 9)
+    (graph {
+      title = "Fans"; unit = "rotrpm";
+      description = "Each of ${this}'s fans, and the average of the others'. Beside the hottest drive, which ${this}'s follow.";
+      targets = [ (target "A" (placed ''machine_fan_rpm{machine="${this}"}'') // { legendFormat = "${this}: {{position}}"; }) ]
+        ++ lib.imap1 (i: machine: target (lib.elemAt lib.upperChars i) ''avg(machine_fan_rpm{machine="${machine}"})''
+          // { legendFormat = title-of machine; }) (lib.tail machines);
+      overrides = machine-colours ++ lib.zipListsWith (place: colour: override "${this}: ${place}" { color = { mode = "fixed"; fixedColor = colour; }; })
+        [ "Processor" "Drive bays" "Base" ] ([ (lib.head colours) ] ++ lib.drop 2 colours);
+    } // at 12 41 12 9)
     (by-machine "Network, in and out together" "Bps" (m: ''sum(rate(node_network_receive_bytes_total{${m},device=~"en.*|eth.*"}[$__rate_interval]) + rate(node_network_transmit_bytes_total{${m},device=~"en.*|eth.*"}[$__rate_interval]))'') { } // at 0 50 12 9)
     (by-machine "Drives, reading and writing together" "Bps" (m: ''sum(rate(node_disk_read_bytes_total{${m},device=~"sd.*|nvme.*|vd.*"}[$__rate_interval]) + rate(node_disk_written_bytes_total{${m},device=~"sd.*|nvme.*|vd.*"}[$__rate_interval]))'') { } // at 12 50 12 9)
     (graph {
@@ -226,6 +241,23 @@ let
         [ "Exhaust air" "Intake air" ] (lib.drop 2 colours);
     } // at 0 59 12 9)
     (by-machine "Speed of the 18 busiest cores" "hertz" (m: "1000000 * machine_busy_core_mhz{${m}}") { } // at 12 59 12 9)
+    (table {
+      title = "Fan profile"; none = "–";
+      description = "How hard each of ${this}'s fans is asked to run as its hottest drive warms. Set in its configuration.";
+      targets = [ (instant "A" "sort_by_label_numeric(max by (celsius, position) (machine_fan_profile_percent), \"celsius\")") ];
+      matrix = { columnField = "position"; rowField = "celsius"; valueField = "Value"; };
+      columns = [ ];
+      overrides = [
+        { matcher = { id = "byType"; options = "number"; }; properties = [ { id = "unit"; value = "percent"; } ]; }
+        (override "celsius\\position" { displayName = "Hottest drive"; unit = "suffix: °C"; })
+      ];
+    } // at 0 68 12 9)
+    (graph {
+      title = "Fan speed asked for"; unit = "percent"; description = "Empty while the firmware has the fans";
+      targets = [ (target "A" "machine_fan_target_percent" // { legendFormat = "{{position}}"; }) ];
+      overrides = lib.zipListsWith (place: colour: override place { color = { mode = "fixed"; fixedColor = colour; }; })
+        [ "Drive bays" "Base" ] (lib.drop 2 colours);
+    } // at 12 68 12 9)
   ];
 in {
   uid = "servers";
