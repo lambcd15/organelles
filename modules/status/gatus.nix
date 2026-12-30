@@ -7,8 +7,11 @@
 # plan.nix, and gatus-aggregator pushes them all.
 
 let
-  inherit (config.site) domain;
+  inherit (config.site) dns domain;
+  inherit (config.site.apps) grafana;
   app = config.site.apps.gatus;
+  # A tailnet has no address for its bare name, so no home page
+  has-home = dns.provider != "tailscale" && lib.any (lib.elem "@") (lib.attrValues dns.served);
   status = import ./plan.nix { inherit config lib; };
   start = pkgs.writeShellScript "gatus-start" ''
     GATUS_PUSH_TOKEN="$(< ${app.secrets.push.credentials.gatus})"
@@ -53,12 +56,12 @@ in {
           dashboard-heading = "Status";
           dashboard-subheading = "Live health of the machines and services running ${domain}.";
           logo = "/brand/logo.svg";
-          link = "https://${domain}";
+          link = if has-home then "https://${domain}" else app.url;
           favicon.default = "/brand/favicon.svg";
-          buttons = [
+          buttons = lib.optionals has-home [
             { name = "Home"; link = "https://${domain}"; }
             { name = "Services"; link = "https://${domain}/services"; }
-          ];
+          ] ++ lib.optional (grafana.hosts != [ ]) { name = "Graphs"; link = grafana.url; };
           custom-css = import ./theme.nix { inherit (config.site) accent; };
           default-sort-by = "group";
           # follow the visitor's own light or dark preference
