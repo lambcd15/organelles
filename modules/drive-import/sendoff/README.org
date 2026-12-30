@@ -1,0 +1,145 @@
+#+title: sendoff
+#+author: TEC
+#+date: 2026-07-13
+
+You have a stack of old hard drives --- different ages, different filesystems,
+plenty of duplicated content between them --- and you would like everything
+consolidated somewhere safe before the drives themselves give up. =sendoff=
+does this: it reads each drive in physical disk order, deduplicates by content
+hash, and writes everything to a local path or a remote host over plain SFTP.
+Interrupt it whenever you like; re-running completes the job.
+
+* What it does
+
++ Content-addressed deduplication :: Every file is hashed with BLAKE3.
+  Identical content is stored once as an immutable blob; every occurrence
+  becomes a symlink, so the original directory structure of each drive
+  remains browsable on the target.
++ Reads in physical disk order :: Files are sorted by their on-disk location
+  (FIEMAP, falling back to FIBMAP, inode order, then walk order) so a
+  mechanical drive's head sweeps rather than thrashes. Flash sources are
+  detected and skip the choreography entirely --- random access is free there.
++ Passive storage :: A remote target needs nothing but a stock OpenSSH
+  =sshd=. All remote operations are standard SFTP plus OpenSSH's protocol
+  extensions; no agent, no daemon, nothing to install.
++ Crash-safe by construction :: The catalogue only ever /confirms/ content
+  the target has accepted, and after an unclean shutdown the unconfirmed
+  tail is verified against the target --- anything a crash lost is dropped
+  from the catalogue and re-ingested automatically. There are no
+  destination fsyncs at all (the same trade rsync and rclone make);
+  crash-safety comes from recovery-time verification, not write-time
+  ordering, so a crash costs at most one sync cycle of re-verified work.
++ Honest progress :: A live dashboard shows per-drive progress bars weighted
+  by actual work remaining, read and upload rates, the dedup ratio, and
+  queue backpressure. Losses are always reported, never silent.
+
+* Usage
+
+#+begin_src sh
+# One drive to a local target
+sendoff /storage /mnt/drive1
+
+# Several drives to a remote target, with explicit names
+sendoff user@nas:/backup /mnt/sda -n photos /mnt/sdb -n documents
+
+# What's on the target so far?
+sendoff --status user@nas:/backup
+#+end_src
+
+The destination follows the rsync convention: a colon before any =/= means
+remote. Each source is a mounted drive or directory; =-n/--name= sets the
+label used for its symlink tree on the target (auto-derived from the device
+or directory name if omitted). Drives are recognised across runs by
+filesystem UUID, so mount points and device names can change freely.
+
++ -d, --delete :: Remove catalogue rows and symlinks for files that have
+  disappeared from the source since the last run. Off by default; without
+  it, vanished files are counted and reported. Content blobs are never
+  deleted either way.
++ --force :: Proceed through prompts non-interactively: adopt a renamed
+  drive label, break a stale lock, or re-initialise against a wiped target.
++ --status :: Print a read-only report (per-drive file and byte counts,
+  overall dedup ratio) and exit. Takes only a destination.
+
+Re-running the same command is always safe and always cheap: already-saved
+files are skipped by a metadata check, so a finished drive costs one
+directory walk and nothing more.
+
+* What ends up on the target
+
+#+begin_example
+<dest>/
+  files.sqlite            the catalogue, updated atomically
+  content/
+    ab/ab3f9c...          one immutable blob per unique BLAKE3 hash
+  photos/                 one tree per drive, mirroring the source
+    holiday/IMG_0042.jpg -> ../../content/ab/ab3f9c...
+  documents/
+    thesis.pdf -> ../content/cd/cd17e2...
+#+end_example
+
+The per-drive trees are the browsing interface; =content/= is the store. The
+catalogue records each file's mode, ownership, and nanosecond timestamps, so
+a faithful restore tool has everything it needs (restoring, verifying, and
+garbage-collecting unreferenced blobs are planned but not yet built --- see
+=TODO.md=).
+
+What is /not/ preserved: symlinks on the source (counted and reported, never
+followed), xattrs, hardlink identity, and special files. Paths with non-UTF-8
+names round-trip correctly.
+
+* Performance notes
+
+The design assumption is spinning rust on both ends and small files in
+bulk --- the workload where naive copies crawl. Beyond the ordered reads:
+
++ Metadata scanning stats files in inode order and walks directories in
+  inode order too, which is dramatically kinder to a full drive than
+  tree-order traversal.
++ Readahead depth adapts per drive: a cache-residency probe grows the window
+  when the reader outruns it and shrinks it when the drive keeps up.
++ Small-file uploads and dedup symlinks are dispatched concurrently, so
+  round-trip latency overlaps instead of accumulating; blobs are never
+  fsynced --- the destination filesystem's writeback is trusted, with
+  crash-safety provided by recovery-time verification rather than
+  write-time ordering.
+
+Hashing is never the bottleneck: BLAKE3 runs an order of magnitude faster
+than any mechanical drive can read.
+
+* Requirements and building
+
+Linux is the intended platform; the Linux-specific machinery (extent
+mapping, cache hints, media detection) degrades gracefully elsewhere, but a
+Windows filesystem cannot be the /target/ (the layout depends on symlinks).
+Remote targets need OpenSSH 9.0 or later for the =copy-data= extension.
+
+#+begin_src sh
+cargo build --release
+target/release/sendoff --help
+#+end_src
+
+The test suite (~cargo test~) covers the crash-recovery matrix, the
+dedup/transfer pipeline, and property tests over the pure cores; the SFTP
+backend's smoke test runs against a real server when pointed at one:
+
+#+begin_src sh
+FASTB_SFTP_TEST=localhost:/tmp/sendoff-test cargo test sftp_smoke
+#+end_src
+
+#+attr_latex: :options [One writer per target]
+#+begin_warning
+An advisory lock serialises concurrent runs against one target, but two
+machines /alternating/ runs will each overwrite the other's catalogue
+updates (content is never lost --- blobs are immutable --- but the loser's
+rows must be re-verified by its next run). Until that story improves, give
+each target a single backing-up machine.
+#+end_warning
+
+* Design
+
+The full design specification lives in =FAST_BACKUP_SPEC.md=: the
+reader/sync task topology, the byte-budget backpressure model, the
+page-level database delta sync, the crash-recovery table, and the reasoning
+behind every design trade. If you want to know /why/ something behaves the way it
+does, it is almost certainly answered there.

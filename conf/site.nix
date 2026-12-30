@@ -41,6 +41,7 @@
   front-screen.time-zone = "Etc/GMT-8";
   data-protection.timezone = "Etc/GMT-8";
   drive-health.report-at = "Mon 07:00 Etc/GMT-8";
+  monitoring.others.r720 = "192.168.0.202:9100";
   data-protection.backup.key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOdn40xv0jTBrjJizNAjE9Hd5kLKStkJw8+MLAyqC2VM spitfire-backup@r720";
   accent = {
     primary = "#F55927";
