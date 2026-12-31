@@ -17,6 +17,8 @@ in {
 
   environment.systemPackages = [ (pkgs.writeShellScriptBin "fan-control" "exec ${program} show") ];
 
+  site.drive-health.fan-state = "${program} json";
+
   systemd.services.fan-control = {
     description = "Turn the fans by the drives' temperature";
     wantedBy = [ "multi-user.target" ];

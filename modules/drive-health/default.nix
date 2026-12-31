@@ -8,9 +8,9 @@
 let
   smartmontools = pkgs.smartmontools;
   program = "${lib.getExe pkgs.python3} -I ${./drive_health.py}";
-  # `sudo drive-health` shows the report's table
+  # `sudo drive-health` shows the report's table, and `sudo drive-health alerts` the past heat alerts
   show = pkgs.writeShellScriptBin "drive-health" ''
-    PATH=${lib.makeBinPath [ smartmontools ]} exec ${program} show
+    PATH=${lib.makeBinPath [ smartmontools ]} exec ${program} "''${1:-show}"
   '';
   alert = pkgs.writeShellScript "smartd-alert" ''
     printf '%s\n' "$SMARTD_MESSAGE" | ${lib.getExe notify} --urgent "${config.site.server.host}: $SMARTD_FAILTYPE on $SMARTD_DEVICE"
@@ -61,6 +61,7 @@ in {
   systemd.services.drive-heat = lib.recursiveUpdate service {
     description = "Alert on a drive that is too hot";
     serviceConfig.ExecStart = "${program} heat";
+    environment = lib.optionalAttrs (config.site.drive-health.fan-state != null) { FAN_STATE = config.site.drive-health.fan-state; };
   };
   systemd.timers.drive-heat = {
     wantedBy = [ "timers.target" ];

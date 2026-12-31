@@ -3,6 +3,7 @@
 fan_control.py SETTINGS run       follow the profile until stopped
 fan_control.py SETTINGS release   give the fans back to the firmware
 fan_control.py SETTINGS show      the temperatures, the fans, and what the profile asks for
+fan_control.py SETTINGS json      what they are at, for a heat alert to repeat
 """
 
 import glob
@@ -143,5 +144,21 @@ def show(settings):
         print(" " * 13 + "  ".join(f"{degrees} °C: {percent}%" for degrees, percent in fan["profile"]))
 
 
+def state(settings):
+    chip, heat = fan_chip(settings), temperatures(settings)
+    names = {str(fan["channel"]): name for name, fan in settings["fans"].items()}
+    fans = []
+    for sensor in sorted(chip.glob("fan*_input")):
+        channel = sensor.name[3:-6]
+        rpm = int(sensor.read_text())
+        if rpm or channel in names:
+            fans.append({
+                "name": names.get(channel, f"Fan {channel}"), "rpm": rpm,
+                "percent": round(int((chip / f"pwm{channel}").read_text()) / 2.55),
+                "by": "profile" if (chip / f"pwm{channel}_enable").read_text().strip() == "1" else "BIOS",
+            })
+    print(json.dumps({"board": heat["board"], "processor": heat["processor"], "fans": fans}))
+
+
 if __name__ == "__main__":
-    {"run": run, "release": release, "show": show}[sys.argv[2]](json.loads(pathlib.Path(sys.argv[1]).read_text()))
+    {"run": run, "release": release, "show": show, "json": state}[sys.argv[2]](json.loads(pathlib.Path(sys.argv[1]).read_text()))
