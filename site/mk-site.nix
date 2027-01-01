@@ -98,8 +98,14 @@ let
     printf '%s\n' ${lib.escapeShellArgs problems} >&2
     exit 1
   '');
-in flake-utils-plus.lib.mkFlake {
+  # flake-utils-plus reads its package sets back from an output, `pkgs`, that Nix warns it doesn't know
+  mkFlake = args: let
+    outputs = flake-utils-plus.lib.mkFlake (args // { self = self // { inherit (outputs) pkgs; }; });
+  in removeAttrs outputs [ "pkgs" ];
+in mkFlake {
   inherit self inputs;
+  # What every host and the machine deploying them are; others can check nothing here
+  supportedSystems = [ "x86_64-linux" ];
 
   hosts = (builtins.mapAttrs
     (name: setup: {
@@ -120,7 +126,8 @@ in flake-utils-plus.lib.mkFlake {
     })
     hosts);
 
-  minimalConfigurations = builtins.mapAttrs
+  # What the installer installs, under `lib` as Nix warns of outputs it doesn't know
+  lib.minimalConfigurations = builtins.mapAttrs
     (name: setup: import ./minimal.nix { inherit inputs site-lib; } name { modules = common ++ setup.modules; inherit (host-systems.${name}.config) site; })
     hosts;
 
@@ -141,11 +148,15 @@ in flake-utils-plus.lib.mkFlake {
     devShells.default = channels.nixpkgs.mkShell {
       name = "deploy";
       buildInputs = with channels.nixpkgs; [
-        nixVersions.latest
-        inputs.deploy-rs.packages.${system}.default
+        # and the Nix that entered the shell, which knows the settings in its own nix.conf
+        inputs.deploy-rs.packages.${stdenv.hostPlatform.system}.default
       ];
     };
-    apps = nixpkgs.lib.mapAttrs (name: package: { type = "app"; program = "${package}/bin/${name}"; }) (import ./installer.nix {
+    apps = nixpkgs.lib.mapAttrs (name: package: {
+      type = "app";
+      program = "${package}/bin/${name}";
+      meta = { inherit (package.meta) description; };
+    }) (import ./installer.nix {
       pkgs = channels.nixpkgs;
     } // {
       secrets = import ./secrets-tool.nix {
@@ -157,6 +168,5 @@ in flake-utils-plus.lib.mkFlake {
     });
   });
 
-  checks = builtins.mapAttrs (system: deployLib: deployLib.deployChecks self.deploy
-    // nixpkgs.lib.optionalAttrs (system == "x86_64-linux") { inherit secrets-declared; }) inputs.deploy-rs.lib;
+  checks.x86_64-linux = inputs.deploy-rs.lib.x86_64-linux.deployChecks self.deploy // { inherit secrets-declared; };
 }

@@ -12,6 +12,7 @@ let
   }) site.secret-files;
 in pkgs.writeShellApplication {
   name = "secrets";
+  meta.description = "Make and edit the site's secrets";
   runtimeInputs = with pkgs; [ agenix authelia bash coreutils gawk git gnugrep gnused jq openssl wireguard-tools ];
   runtimeEnv = {
     SITE_SECRETS = pkgs.writeText "secrets.json" (builtins.toJSON declared);

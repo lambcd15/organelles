@@ -15,7 +15,8 @@
         enable = true;
         useTang = true;
         devices."${config.fileSystems."/data".device}".secretFile =
-          site-lib.secrets-dir + "/keys/clevis-${config.site.server.host}.jwe";
+          # as a string, so that the system holds the file itself
+          "${site-lib.secrets-dir + "/keys/clevis-${config.site.server.host}.jwe"}";
       };
       network.enable = true;
       systemd.network.wait-online.extraArgs = [ "-4" "--interface=enp101s0:routable" ];
