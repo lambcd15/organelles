@@ -2,7 +2,7 @@
 
 # Gatus's look in the site's own: monospace throughout, surfaces tinted
 # from the accent in OKLCH exactly as the landing page's are, the accent
-# for "healthy" and for anything interactive, a quiet red beside it.
+# for anything interactive, and the usual green and red for how things are.
 # Gatus wraps each colour token as hsl(var(--token)), so a token holding
 # relative colour syntax leaves the conversion to the browser. Gatus links
 # this sheet before its own, which sets the same tokens on :root, so these
@@ -14,6 +14,9 @@ let
   # on a dark ground the accent at full strength glares: soften and darken it
   dark-accent = "from ${accent.primary} h calc(s * 0.77) 50";
   red = "4 68% 52%";
+  # the systems page's green, a shade darker where it is read on a light ground
+  green = "129 89% 31%";
+  dark-green = "129 70% 42%";
 in ''
   html:root {
     --background: ${tint "0.98" "0.025"};
@@ -35,6 +38,7 @@ in ''
     --border: ${tint "0.9" "0.03"};
     --input: ${tint "0.9" "0.03"};
     --ring: ${primary};
+    --healthy: ${green};
     --radius: 0.38rem;
   }
   html:root.dark {
@@ -57,13 +61,14 @@ in ''
     --border: ${tint "0.33" "0.025"};
     --input: ${tint "0.33" "0.025"};
     --ring: ${dark-accent};
+    --healthy: ${dark-green};
   }
   body, button, input, select, textarea, code {
     font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   }
   ::selection { background: hsl(var(--primary) / 0.33); }
-  .bg-green-500, .bg-green-600 { background-color: hsl(var(--primary)) !important; }
-  .text-green-500, .text-green-600 { color: hsl(var(--primary)) !important; }
+  .bg-green-500, .bg-green-600 { background-color: hsl(var(--healthy)) !important; }
+  .text-green-500, .text-green-600 { color: hsl(var(--healthy)) !important; }
   .bg-red-500, .bg-red-600 { background-color: hsl(${red}) !important; }
   .text-red-500, .text-red-600 { color: hsl(${red}) !important; }
   /* the announcement as a line of text, without its banner */
