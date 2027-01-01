@@ -48,6 +48,8 @@ in {
       FILES_LIMIT = toString (1024 * GiB);
       SHARED_LIMIT = toString (10 * 1024 * GiB);
       ACCENT = config.site.accent.primary;
+      TZ = app.time-zone;
+      TZDIR = "${pkgs.tzdata}/share/zoneinfo";
     } // lib.optionalAttrs (builtins.pathExists immich-key.file) {
       IMMICH_KEY_FILE = immich-key.credential;
     };
