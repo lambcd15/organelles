@@ -17,6 +17,7 @@ import time
 HWMON = "/sys/class/hwmon"
 EVERY = 10  # seconds
 RAMP_DOWN = 2  # percent at a time, so that the fans don't hunt; up is at once
+FIRMWARE = 2  # a fan's mode; set by hand it reads 1, or 0 at full speed
 BELIEVABLE = range(1, 120)  # °C; an unconnected sensor reads far outside
 
 
@@ -70,7 +71,7 @@ def fan_chip(settings):
 def release(settings):
     chip = fan_chip(settings)
     for fan in settings["fans"].values():
-        (chip / f"pwm{fan['channel']}_enable").write_text("2")
+        (chip / f"pwm{fan['channel']}_enable").write_text(str(FIRMWARE))
 
 
 def turn(chip, channel, percent):
@@ -140,7 +141,7 @@ def show(settings):
               for key, file in {"rpm": "fan{}_input", "pwm": "pwm{}", "mode": "pwm{}_enable"}.items()}
         asks = "?" if None in heat.values() else f"{wanted(settings, fan, heat)}%"
         print(f"{name:<12} {at['rpm']} rpm at {round(at['pwm'] / 2.55)}%, profile asks for {asks}, "
-              f"set by {'the profile' if at['mode'] == 1 else 'the firmware'}")
+              f"set by {'the firmware' if at['mode'] == FIRMWARE else 'the profile'}")
         print(" " * 13 + "  ".join(f"{degrees} °C: {percent}%" for degrees, percent in fan["profile"]))
 
 
@@ -155,7 +156,7 @@ def state(settings):
             fans.append({
                 "name": names.get(channel, f"Fan {channel}"), "rpm": rpm,
                 "percent": round(int((chip / f"pwm{channel}").read_text()) / 2.55),
-                "by": "profile" if (chip / f"pwm{channel}_enable").read_text().strip() == "1" else "BIOS",
+                "by": "BIOS" if int((chip / f"pwm{channel}_enable").read_text()) == FIRMWARE else "profile",
             })
     print(json.dumps({"board": heat["board"], "processor": heat["processor"], "fans": fans}))
 
