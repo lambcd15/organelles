@@ -89,24 +89,29 @@ def chips():
 
 
 def rapl():
-    """Energy the processor has used, by package."""
+    """Energy the processor has used, by package, in microjoules since it last wrapped round."""
     return {zone: int(read(f"{zone}/energy_uj")) for zone in glob.glob("/sys/class/powercap/intel-rapl:?")
             if read(f"{zone}/energy_uj")}
 
 
-def power(before, waited):
-    """Watts now, and energy added up from them: the whole server's where it can tell, else the processor's."""
-    source, watts = "whole server", None
+def rapl_used(before, after):
+    """Joules between two of those."""
+    return sum((after[zone] - start) % (int(read(f"{zone}/max_energy_range_uj") or 2**32) + 1)
+               for zone, start in before.items() if zone in after) / 1e6
+
+
+def power(before, began):
+    """Watts now, and energy added up: the whole server's from those watts where it can tell, else the
+    processor's own count."""
+    source, watts, after = "whole server", None, {}
     if shutil.which("ipmitool"):
         found = re.search(r"Instantaneous power reading:\s*(\d+)", run("ipmitool", "dcmi", "power", "reading"))
         watts = float(found[1]) if found else None
     elif before:
         source, after = "processor only", rapl()
-        used = [after[zone] - start for zone, start in before.items() if after.get(zone, 0) >= start]
-        watts = round(sum(used) / 1e6 / waited, 1) if used else None
+        watts = rapl_used(before, after) / (time.monotonic() - began)
     if watts is None:
         return
-    put("machine_power_watts", watts, source=source)
     now, boot = time.time(), read("/proc/sys/kernel/random/boot_id")
     path = STATE / "energy.json"
     try:
@@ -117,8 +122,14 @@ def power(before, waited):
         kept.update(boot=boot, boot_start=kept["total"], at=None)
     # a gap is time it was not measured, not time at the old reading
     if kept["at"] and 0 < now - kept["at"] < 600:
-        kept["total"] += kept["watts"] * (now - kept["at"])
-    kept.update(at=now, watts=watts)
+        if after and kept.get("processor"):
+            used = rapl_used(kept["processor"], after)
+            kept["total"] += used
+            watts = used / (now - kept["at"])
+        else:
+            kept["total"] += kept["watts"] * (now - kept["at"])
+    put("machine_power_watts", round(watts, 1), source=source)
+    kept.update(at=now, watts=watts, processor=after)
     partial = path.with_suffix(".partial")
     partial.write_text(json.dumps(kept))
     partial.replace(path)
@@ -342,7 +353,7 @@ def main():
     process_start, energy_start, began = ticks(), rapl(), time.monotonic()
     time.sleep(2)
     waited = time.monotonic() - began
-    steps = [lambda: processes(process_start, waited), lambda: power(energy_start, waited), sensors, chips, cores,
+    steps = [lambda: processes(process_start, waited), lambda: power(energy_start, began), sensors, chips, cores,
              drives, pools, lambda: mounts(wanted), proxmox, spitfire_backup, idle, addresses]
     for step in steps:
         kept = len(lines)
