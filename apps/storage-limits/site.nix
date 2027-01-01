@@ -1,4 +1,4 @@
-{ config, site-lib, ... }:
+{ config, lib, site-lib, ... }:
 
 {
   options.site.apps.storage-limits = site-lib.mkAppOption {
@@ -11,6 +11,12 @@
     # SFTPGo tells it who adds what to the shared folder, on a port Caddy does not serve
     ports.events = { port = 8611; clients = [ "sftpgo" ]; };
     auth.access.subject = [ "group:admin" ];
+    extraOptions.time-zone = lib.mkOption {
+      type = lib.types.str;
+      default = "UTC";
+      example = "Australia/Sydney";
+      description = "Time zone the page tells the time in; the server itself keeps UTC";
+    };
     secrets.immich-key = {
       kind = "credential";
       optional = true;
