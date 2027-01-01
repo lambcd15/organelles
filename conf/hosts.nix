@@ -18,6 +18,7 @@ modules: with modules; {
         data-protection
         drive-health
         drive-import
+        fan-control
         front-screen
         hardware-nas
         home-assistant

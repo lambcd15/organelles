@@ -3,6 +3,7 @@
 drive_health.py check    read the drives, publish their state, alert on new problems
 drive_health.py report   the same, then mail the whole table
 drive_health.py heat     read only the temperatures, alert on a drive that has become too hot
+drive_health.py alerts   the heat alerts so far, with what the fans were doing
 drive_health.py show     the same table on the terminal, changing nothing
 """
 
@@ -10,6 +11,7 @@ import html
 import json
 import os
 import pathlib
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -18,6 +20,8 @@ import time
 STATUS = pathlib.Path("/run/drive-health/status.json")
 STATE = pathlib.Path("/var/lib/drive-health/state.json")
 HOT = pathlib.Path("/var/lib/drive-health/hot.json")
+TRAIL = pathlib.Path("/var/lib/drive-health/heat-trail.json")
+ALERTS = pathlib.Path("/var/lib/drive-health/heat-alerts.json")
 SYSFS = pathlib.Path("/sys/block")
 DAY = 86400
 
@@ -26,6 +30,8 @@ WEAR_LIMIT = 80  # percent of the maker's rated writes
 HEAT_LIMITS = {"hdd": (45, 60), "ssd": (70,), "nvme": (75,)}
 # how far below a limit a drive must cool before reaching it is news again
 HEAT_MARGIN = 3
+# how much of what came before an alert it tells, and how many alerts are kept
+TRAIL_MINUTES, ALERTS_KEPT = 60, 500
 # A long test runs monthly, taking up to a week and a half to get round every drive
 TEST_DAYS = 45
 # how long a drive that has gone stays on the list, in case it was taken out on purpose
@@ -273,9 +279,42 @@ def check(now):
     return drives
 
 
-def heat():
+def fan_state():
+    """What the fans are at, or None where nothing can tell: an alert goes out all the same."""
+    command = os.environ.get("FAN_STATE")
+    if not command:
+        return None
+    try:
+        return json.loads(subprocess.run(shlex.split(command), capture_output=True, text=True, timeout=20, check=True).stdout)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print(f"fans: {error}", file=sys.stderr)
+        return None
+
+
+def fan_words(fans):
+    return ", ".join(f"{fan['name']} {fan['percent']}%" for fan in fans["fans"]) if fans else "fans unknown"
+
+
+def heat_story(trail, now):
+    """The temperatures and fans at the last reading, then the hour before it."""
+    *earlier, last = trail
+    fans = last["fans"]
+    lines = ["Hard drives: " + ", ".join(f"{name} {degrees} °C" for name, degrees in last["drives"].items())]
+    if fans:
+        lines.append(f"Board {fans['board']} °C, processor {fans['processor']} °C")
+        lines += [f"{fan['name']}: {fan['rpm']} rpm at {fan['percent']}%, set by the {fan['by']}" for fan in fans["fans"]]
+    else:
+        lines.append("The fans' speeds couldn't be read.")
+    if earlier:
+        lines += ["", "Before that, the hottest hard drive and the fans:"]
+        lines += [f"{round((now - row['at']) / 60)} min earlier: {max(row['drives'].values(), default='?')} °C, {fan_words(row['fans'])}"
+                  for row in reversed(earlier)]
+    return "\n".join(lines)
+
+
+def heat(now):
     """Alert once for each limit a drive reaches, until it has cooled again."""
-    before, hot, news = load(HOT, {}), {}, []
+    before, hot, news, disks = load(HOT, {}), {}, [], {}
     for device in devices():
         try:
             raw = smartctl(device, "-i", "-A")
@@ -286,6 +325,8 @@ def heat():
         serial = raw.get("serial_number") or device
         if degrees is None:
             continue
+        if kind_of(device, raw) == "hdd":
+            disks[device] = degrees
         limits = HEAT_LIMITS[kind_of(device, raw)]
         told = before.get(serial, 0)
         reached = max((n for n in limits if degrees >= n or (n <= told and degrees > n - HEAT_MARGIN)), default=0)
@@ -293,10 +334,23 @@ def heat():
             news.append(f"{raw.get('model_name') or 'unknown model'} ({device}): it is at {degrees} °C.")
         if reached:
             hot[serial] = reached
+    trail = [row for row in load(TRAIL, []) if 0 < now - row["at"] <= (TRAIL_MINUTES + 5) * 60]
+    trail.append({"at": now, "drives": disks, "fans": fan_state()})
+    save(TRAIL, trail, 0o600)
     if news:
-        notify(f"{os.uname().nodename}: drive too hot", "\n".join(news) + "\n\nCheck that the fans turn and the vents are clear. "
+        story = "\n".join(news) + "\n\n" + heat_story(trail, now)
+        save(ALERTS, (load(ALERTS, []) + [{"at": now, "text": story}])[-ALERTS_KEPT:], 0o600)
+        notify(f"{os.uname().nodename}: drive too hot", story + "\n\nCheck that the fans turn and the vents are clear. "
                "Run `sudo drive-health` on the server for every drive.\n", "--urgent")
     save(HOT, hot, 0o600)
+
+
+def alerts():
+    kept = load(ALERTS, [])
+    for alert in kept:
+        print(time.strftime("%d %B %Y, %H:%M %Z", time.localtime(alert["at"])) + "\n" + alert["text"] + "\n")
+    if not kept:
+        print("no heat alerts yet")
 
 
 def amount(value):
@@ -384,7 +438,9 @@ def main():
     if command == "check":
         check(now)
     elif command == "heat":
-        heat()
+        heat(now)
+    elif command == "alerts":
+        alerts()
     elif command == "report":
         report(now)
     elif command == "show":
