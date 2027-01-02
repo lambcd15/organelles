@@ -12,6 +12,12 @@
     stateSubdirs = [ "state" ".storage" "blueprints" ];
     secrets = {
       secrets = { kind = "credential"; description = "Home Assistant secrets.yaml"; owner = "hass"; };
+      radar = {
+        kind = "credential";
+        optional = true;
+        units = [ "bom-radar" ];
+        description = "The rain radar nearest the house, as the number of its images on bom.gov.au, such as IDR713";
+      };
     };
   };
 }
