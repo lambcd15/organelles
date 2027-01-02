@@ -3,7 +3,7 @@
 let
   app = config.site.apps.home-assistant;
   ha-state = "/var/lib/hass/state";
-  ha-state-files = [ "home-assistant_v2.db" "automations.yaml" ];
+  ha-state-files = [ "home-assistant_v2.db" "automations.yaml" "zigbee.db" ];
   # In configuration.yaml these would only be tried for five minutes, then dropped unless someone
   # confirmed them in the browser. Version 1 of the stored form is the settings alone, which Home
   # Assistant fills in and brings up to date itself.
@@ -21,6 +21,8 @@ let
   hax-bom = pkgs.home-assistant.python3Packages.callPackage ./packages/ha-bom.nix { };
   hax-vzug = pkgs.home-assistant.python3Packages.callPackage ./packages/ha-vzug.nix { };
 in {
+  imports = [ ./house ];
+
   site.apps.home-assistant.enabled = true;
 
   # Only a directory can be bind-mounted, and some of this state is loose files;
