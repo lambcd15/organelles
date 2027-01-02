@@ -8,13 +8,13 @@
 buildHomeAssistantComponent rec {
   owner = "bremor";
   domain = "bureau_of_meteorology";
-  version = "1.4.0";
+  version = "2.6.0";
 
   src = fetchFromGitHub {
     inherit owner;
     repo = "bureau_of_meteorology";
     tag = "v${version}";
-    hash = "sha256-OTd7QspabsTOq8xursIdrLph9UNEjNzpbt9sfp4+5qE=";
+    hash = "sha256-I1lbZBuErDyraz4/GzGEuNykknBJKzSK0qm4CGwBuCw=";
   };
 
   dependencies = with home-assistant.python3Packages; [ iso8601 ];
