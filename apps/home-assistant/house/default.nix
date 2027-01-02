@@ -9,6 +9,7 @@ in {
   services.home-assistant = {
     # Each still has to be added once in the browser, where it is signed in or paired.
     extraComponents = [
+      "adguard"
       "advantage_air"
       "goodwe"
       "openweathermap"

@@ -11,6 +11,7 @@ modules: with modules; {
         deploy-address = "192.168.0.201";
       };
       modules = [
+        adguard-home
         authelia
         lldap
         # beszel-hub

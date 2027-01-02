@@ -49,6 +49,7 @@ let
     "/weather" = "weather_send";
     "/forecast_1day" = "forecast_1day_send";
     "/forecast_3day" = "forecast_3day_send";
+    "/radar" = "send_radar_gif";
   };
   bot-said = command: {
     condition = "state";
@@ -56,7 +57,7 @@ let
     attribute = "command";
     state = command;
   };
-  keyboard = [ "/commands, /weather, /status" "/forecast_1day, /forecast_3day" ];
+  keyboard = [ "/commands, /weather, /status" "/forecast_1day, /forecast_3day" "/radar" ];
 in {
   script = let
     fan = alias: fan_mode: {
@@ -210,6 +211,9 @@ in {
         Battery SOC: ${show e.battery-soc}%
       '')
     ])
+
+    (automation "send_radar_gif" "Send radar" [ (event "send_radar_gif") ] [ ]
+      [ { action = "telegram_bot.send_document"; data.file = "/var/lib/bom-radar/radar.gif"; } ])
 
     # Upkeep
     (automation "speed_test" "Speed test"

@@ -161,6 +161,7 @@ let
         cards = [
           (history [ (e.router "download_speed") (e.router "upload_speed") ])
           external-ip
+          (hours 10 (history [ (e.adblock "average_processing_speed") ]))
         ];
       }
       {
@@ -219,6 +220,20 @@ let
               { type = "tile"; entity = e.weather-hourly; }
             ];
           }
+          {
+            type = "grid";
+            column_span = 2;
+            cards = [
+              { type = "heading"; heading = "Rain radar"; }
+              {
+                type = "picture-entity";
+                entity = e.radar;
+                show_name = false;
+                show_state = false;
+                grid_options = { columns = 24; rows = "auto"; };
+              }
+            ];
+          }
         ];
       }
     ];
@@ -240,6 +255,21 @@ let
             columns = 1;
             cards = [ (titled "AC" (rows [ zone-row ])) ac ];
           }
+          (titled "AdGuard Home" (rows [
+            { entity = e.adblock-switch "filtering"; name = "Filtering"; }
+            { entity = e.adblock-switch "parental_control"; name = "Parental control"; }
+            { entity = e.adblock-switch "protection"; name = "Protection"; }
+            { entity = e.adblock-switch "query_log"; name = "Query log"; }
+            { entity = e.adblock-switch "safe_browsing"; name = "Safe browsing"; }
+            { entity = e.adblock-switch "safe_search"; name = "Safe search"; }
+            { entity = e.adblock "average_processing_speed"; name = "Average processing speed"; }
+            { entity = e.adblock "dns_queries"; name = "DNS queries"; }
+            { entity = e.adblock "dns_queries_blocked"; name = "DNS queries blocked"; }
+            { entity = e.adblock "dns_queries_blocked_ratio"; name = "DNS queries blocked ratio"; }
+            { entity = e.adblock "parental_control_blocked"; name = "Parental control blocked"; }
+            { entity = e.adblock "safe_browsing_blocked"; name = "Safe browsing blocked"; }
+            { entity = e.adblock "safe_searches_enforced"; name = "Safe searches enforced"; }
+          ]))
           (titled "Router" (rows [
             { entity = e.router "download_speed"; name = "Download speed"; }
             { entity = e.router "upload_speed"; name = "Upload speed"; }

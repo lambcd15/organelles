@@ -21,7 +21,7 @@ let
   hax-bom = pkgs.home-assistant.python3Packages.callPackage ./packages/ha-bom.nix { };
   hax-vzug = pkgs.home-assistant.python3Packages.callPackage ./packages/ha-vzug.nix { };
 in {
-  imports = [ ./house ];
+  imports = [ ./house ./radar ];
 
   site.apps.home-assistant.enabled = true;
 

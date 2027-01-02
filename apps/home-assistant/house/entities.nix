@@ -48,7 +48,12 @@ in {
   forecast = name: day: "sensor.bom_forecast_${name}_${toString day}";
   observed = name: "sensor.bom_observed_${name}";
 
+  # AdGuard Home
+  adblock-switch = name: "switch.adguard_home_${name}";
+  adblock = name: "sensor.adguard_home_${name}";
+
   # Others
+  radar = "camera.radar"; # a Local file camera, of /var/lib/bom-radar/radar.gif
   openweather = name: "sensor.openweathermap_${name}";
   openweather-weather = "weather.openweathermap";
   router = name: "sensor.archer_ax53_${name}";
